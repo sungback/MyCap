@@ -74,18 +74,46 @@ function applyBlur(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
   ctx.drawImage(temp, rect.x, rect.y)
 }
 
+function getCanvasPoint(
+  canvas: HTMLCanvasElement,
+  event: { clientX: number; clientY: number },
+): Point {
+  const rect = canvas.getBoundingClientRect()
+  const scaleX = canvas.width / rect.width
+  const scaleY = canvas.height / rect.height
+  const x = (event.clientX - rect.left) * scaleX
+  const y = (event.clientY - rect.top) * scaleY
+  return {
+    x: Math.min(Math.max(x, 0), canvas.width),
+    y: Math.min(Math.max(y, 0), canvas.height),
+  }
+}
+
+function pushCanvasHistory(history: ImageData[], canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  history.push(ctx.getImageData(0, 0, canvas.width, canvas.height))
+  if (history.length > 20) history.shift()
+}
+
 export default function EditorCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const historyRef = useRef<ImageData[]>([])
   const startPointRef = useRef<Point | null>(null)
   const snapshotRef = useRef<ImageData | null>(null)
+  const textCommittedRef = useRef(false)
 
   const [tool, setTool] = useState<Tool>('arrow')
+  const toolRef = useRef<Tool>(tool)
   const [filePath, setFilePath] = useState('')
   const [saving, setSaving] = useState(false)
   const [textInput, setTextInput] = useState<{ left: number; top: number; imgX: number; imgY: number } | null>(
     null,
   )
+
+  useEffect(() => {
+    toolRef.current = tool
+  }, [tool])
 
   useEffect(() => {
     const unsubscribe = window.editorApi?.onInit(({ dataUrl, filePath }) => {
@@ -107,14 +135,65 @@ export default function EditorCanvas() {
     return () => unsubscribe?.()
   }, [])
 
+  useEffect(() => {
+    const handleWindowMouseMove = (event: MouseEvent) => {
+      const canvas = canvasRef.current
+      const start = startPointRef.current
+      const snapshot = snapshotRef.current
+      const ctx = canvas?.getContext('2d')
+      if (!canvas || !ctx || !start || !snapshot) return
+
+      const current = getCanvasPoint(canvas, event)
+      ctx.putImageData(snapshot, 0, 0)
+
+      const activeTool = toolRef.current
+      if (activeTool === 'rect') drawRect(ctx, start, current)
+      else if (activeTool === 'arrow') drawArrow(ctx, start, current)
+      else if (activeTool === 'blur') {
+        ctx.save()
+        ctx.setLineDash([6, 4])
+        ctx.strokeStyle = STROKE_COLOR
+        ctx.lineWidth = 2
+        const rect = normalizeRect(start, current)
+        ctx.strokeRect(rect.x, rect.y, rect.width, rect.height)
+        ctx.restore()
+      }
+    }
+
+    const handleWindowMouseUp = (event: MouseEvent) => {
+      const canvas = canvasRef.current
+      const start = startPointRef.current
+      const snapshot = snapshotRef.current
+      const ctx = canvas?.getContext('2d')
+      if (!canvas || !ctx || !start || !snapshot) return
+
+      const end = getCanvasPoint(canvas, event)
+      ctx.putImageData(snapshot, 0, 0)
+
+      const activeTool = toolRef.current
+      if (activeTool === 'rect') drawRect(ctx, start, end)
+      else if (activeTool === 'arrow') drawArrow(ctx, start, end)
+      else if (activeTool === 'blur') applyBlur(ctx, start, end)
+
+      startPointRef.current = null
+      snapshotRef.current = null
+      pushCanvasHistory(historyRef.current, canvas)
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+    }
+  }, [])
+
   const getContext = () => canvasRef.current?.getContext('2d') ?? null
 
   const pushHistory = () => {
     const canvas = canvasRef.current
-    const ctx = getContext()
-    if (!canvas || !ctx) return
-    historyRef.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height))
-    if (historyRef.current.length > 20) historyRef.current.shift()
+    if (!canvas) return
+    pushCanvasHistory(historyRef.current, canvas)
   }
 
   const handleUndo = () => {
@@ -125,19 +204,13 @@ export default function EditorCanvas() {
     ctx.putImageData(previous, 0, 0)
   }
 
-  const getImagePoint = (event: React.MouseEvent): Point => {
-    const canvas = canvasRef.current!
-    const rect = canvas.getBoundingClientRect()
-    const scaleX = canvas.width / rect.width
-    const scaleY = canvas.height / rect.height
-    return { x: (event.clientX - rect.left) * scaleX, y: (event.clientY - rect.top) * scaleY }
-  }
-
   const handleMouseDown = (event: React.MouseEvent) => {
+    const canvas = canvasRef.current
+    if (!canvas) return
     if (tool === 'text') {
-      const canvas = canvasRef.current!
       const containerRect = canvas.parentElement!.getBoundingClientRect()
-      const point = getImagePoint(event)
+      const point = getCanvasPoint(canvas, event)
+      textCommittedRef.current = false
       setTextInput({
         left: event.clientX - containerRect.left,
         top: event.clientY - containerRect.top,
@@ -147,59 +220,21 @@ export default function EditorCanvas() {
       return
     }
 
-    const ctx = getContext()
+    const ctx = canvas.getContext('2d')
     if (!ctx) return
-    startPointRef.current = getImagePoint(event)
-    snapshotRef.current = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height)
-  }
-
-  const handleMouseMove = (event: React.MouseEvent) => {
-    const ctx = getContext()
-    const start = startPointRef.current
-    const snapshot = snapshotRef.current
-    if (!ctx || !start || !snapshot) return
-
-    const current = getImagePoint(event)
-    ctx.putImageData(snapshot, 0, 0)
-
-    if (tool === 'rect') drawRect(ctx, start, current)
-    else if (tool === 'arrow') drawArrow(ctx, start, current)
-    else if (tool === 'blur') {
-      ctx.save()
-      ctx.setLineDash([6, 4])
-      ctx.strokeStyle = STROKE_COLOR
-      ctx.lineWidth = 2
-      const rect = normalizeRect(start, current)
-      ctx.strokeRect(rect.x, rect.y, rect.width, rect.height)
-      ctx.restore()
-    }
-  }
-
-  const handleMouseUp = (event: React.MouseEvent) => {
-    const ctx = getContext()
-    const start = startPointRef.current
-    const snapshot = snapshotRef.current
-    if (!ctx || !start || !snapshot) return
-
-    const end = getImagePoint(event)
-    ctx.putImageData(snapshot, 0, 0)
-
-    if (tool === 'rect') drawRect(ctx, start, end)
-    else if (tool === 'arrow') drawArrow(ctx, start, end)
-    else if (tool === 'blur') applyBlur(ctx, start, end)
-
-    startPointRef.current = null
-    snapshotRef.current = null
-    pushHistory()
+    startPointRef.current = getCanvasPoint(canvas, event)
+    snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height)
   }
 
   const commitText = (value: string) => {
+    if (textCommittedRef.current || !textInput) return
+    textCommittedRef.current = true
     const ctx = getContext()
     if (ctx && value.trim()) {
       ctx.fillStyle = STROKE_COLOR
       ctx.font = '28px system-ui, sans-serif'
       ctx.textBaseline = 'top'
-      ctx.fillText(value, textInput!.imgX, textInput!.imgY)
+      ctx.fillText(value, textInput.imgX, textInput.imgY)
       pushHistory()
     }
     setTextInput(null)
@@ -262,8 +297,6 @@ export default function EditorCanvas() {
         <canvas
           ref={canvasRef}
           onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
           style={{ maxWidth: '100%', boxShadow: '0 1px 4px rgba(0,0,0,0.15)', cursor: tool === 'text' ? 'text' : 'crosshair' }}
         />
         {textInput && (
@@ -271,8 +304,15 @@ export default function EditorCanvas() {
             autoFocus
             style={{ position: 'absolute', left: textInput.left, top: textInput.top, fontSize: 16, border: '1px solid #2563eb', outline: 'none', padding: '2px 4px' }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') commitText((event.target as HTMLInputElement).value)
-              if (event.key === 'Escape') setTextInput(null)
+              if (event.key === 'Enter') {
+                if (event.nativeEvent.isComposing) return
+                event.preventDefault()
+                commitText(event.currentTarget.value)
+              }
+              if (event.key === 'Escape') {
+                textCommittedRef.current = true
+                setTextInput(null)
+              }
             }}
             onBlur={(event) => commitText(event.target.value)}
           />

@@ -33,7 +33,7 @@ declare global {
       close: () => void
     }
     updateApi?: {
-      getInfo: () => Promise<{ version: string; isPortable: boolean; platform?: string }>
+      getInfo: () => Promise<{ version: string; isPortable: boolean; canAutoLaunch?: boolean; platform?: string }>
       checkForUpdates: () => Promise<void>
       startDownload: () => Promise<void>
       restartAndInstall: () => Promise<void>

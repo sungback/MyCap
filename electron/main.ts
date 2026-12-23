@@ -482,8 +482,13 @@ async function startRegionCapture() {
 
   ipcMain.once('overlay:cancel', () => closeOverlay())
 
-  overlayWindow.on('closed', () => {
-    overlayWindow = null
+  const win = overlayWindow
+  win.on('closed', () => {
+    if (overlayWindow === win) {
+      overlayWindow = null
+      ipcMain.removeAllListeners('overlay:complete')
+      ipcMain.removeAllListeners('overlay:cancel')
+    }
   })
 }
 
@@ -588,8 +593,13 @@ async function startWindowCapture() {
 
   ipcMain.once('picker:cancel', () => closePicker())
 
-  pickerWindow.on('closed', () => {
-    pickerWindow = null
+  const win = pickerWindow
+  win.on('closed', () => {
+    if (pickerWindow === win) {
+      pickerWindow = null
+      ipcMain.removeAllListeners('picker:select')
+      ipcMain.removeAllListeners('picker:cancel')
+    }
   })
 }
 
@@ -648,8 +658,13 @@ function openEditorWindow(image: NativeImage, filePath: string) {
 
   ipcMain.once('editor:close', () => closeEditor())
 
-  editorWindow.on('closed', () => {
-    editorWindow = null
+  const win = editorWindow
+  win.on('closed', () => {
+    if (editorWindow === win) {
+      editorWindow = null
+      ipcMain.removeHandler('editor:save')
+      ipcMain.removeAllListeners('editor:close')
+    }
   })
 }
 

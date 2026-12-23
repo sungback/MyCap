@@ -150,6 +150,7 @@
 * **v0.0.30**: 창 선택 목록에서도 작업 관리자 등 검게 나오는 미리보기를 같은 보정(PrintWindow → 화면 영역 캡처)으로 복구. 선택 창을 띄우기 전에 처리하며 최소화된 창은 복원하지 않음.
 * **v0.0.31**: 리팩토링(동작 변경 없음): `main.ts`에서 PowerShell 스크립트/순수 로직/설정 모듈 분리, vitest 단위 테스트 22개 추가.
 * **v0.0.32**: 용량 축소: `react`/`react-dom`을 devDependencies로 이동(Vite가 번들에 포함), `electronLanguages: [ko, en-US]`, `compression: maximum`. 맥 앱 299MB → 242MB, `app.asar` 11MB → 2.7MB.
+* **v0.0.33**: 안정성·정리 개선: `updateApi.getInfo`에 `canAutoLaunch` 타입 추가, 전체화면 캡처 실패/조기 반환 시 버튼 고정 방지(`try/finally`), 창 직접 닫기 시 IPC 리스너/핸들러 정리(새 창 보호 가드 포함), 편집기 캔버스 바깥 드래그 종료 처리 및 텍스트 입력 중복 커밋·Esc 취소·한글 IME 조합 가드 추가, CI 워크플로우에 `npm run lint`·`npm test` 단계 추가, 미사용 템플릿 에셋(`src/assets/`, `public/icons.svg`)·개발 의존성(`icon-gen`, `sharp`)·구 작업 문서(`TASK.md`, `TASKS.md`) 제거.
 
 ---
 

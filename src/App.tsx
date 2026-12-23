@@ -53,7 +53,11 @@ function App() {
 
   const handleCapture = async () => {
     setCapturing(true)
-    await window.captureApi?.triggerCapture()
+    try {
+      await window.captureApi?.triggerCapture()
+    } finally {
+      setCapturing(false)
+    }
   }
 
   const handleRegionCapture = async () => {
