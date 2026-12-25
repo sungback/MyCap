@@ -11,7 +11,7 @@
    * 사용자의 명시적 요청: *"앞으로 다시 얘기하지 않으면 기본으로 릴리스 푸시까지 해줘."*
    * **적용 대상:** 코드 수정, 기능 구현, 버그 수정, 설정/하네스 변경이 완료된 작업 (읽기 전용 질의·리뷰·조사 작업에는 적용하지 않음).
    * 완료 시 아래 릴리스 프로세스까지 수행합니다:
-     1) `npm run check` 검증 (fail-fast: `typecheck` → `lint --deny-warnings` → `test` → `build`)
+     1) `npm run check` 및 `npm run test:smoke` 검증 (fail-fast: `typecheck` → `lint --deny-warnings` → `test` → `build` → Electron 스모크)
      2) 버전 패치 올림: `npm version patch --no-git-tag-version` (`package.json`과 `package-lock.json` 동시 갱신)
      3) `git status`로 의도치 않은 파일이 없는지 확인 후 변경 파일을 **명시적으로 스테이징** (`git add <file1> <file2> ...`, `git add .` 금지)
      4) Git 커밋 (`git commit -m "..."`)
@@ -47,18 +47,22 @@
 | 파일 | 역할 |
 | :--- | :--- |
 | `shared/ipc.ts` | 메인·프리로드·렌더러가 공유하는 IPC 단일 계약 (`IPC_CHANNELS`, 페이로드·API 타입) |
-| `electron/main.ts` | 앱 진입점: 윈도우/트레이/단축키/IPC/업데이트 연결 (Electron API 의존 코드) |
+| `electron/main.ts` | 얇은 앱 진입점: 단일 인스턴스, 메인 윈도우/트레이/단축키/생명주기 및 컨트롤러 연결 |
+| `electron/capture.ts` | 캡처 파이프라인(전체화면/영역/창), 오버레이·피커·편집기 윈도우, PowerShell/커서 보정 |
+| `electron/updater.ts` | 자동 업데이트 상태 머신, macOS zip 교체 스크립트, `update:*` IPC 핸들러 |
 | `electron/preload.ts` | 렌더러에 노출하는 IPC API (`shared/ipc.ts` 타입 준수) |
 | `electron/windows-scripts.ts` | Windows 전용 PowerShell 스크립트 상수 (커서 캡처, PrintWindow, 화면 영역 캡처) |
+| `electron/windows-scripts.test.ts` | PowerShell 필수 구조 검증 및 Windows CI에서의 파서·내장 C# 컴파일 검증 |
 | `electron/capture-utils.ts` | 순수 로직: 커서 캡처 전략, 물리 좌표 변환, 검은 화면 판정, 창 핸들 파싱, 창 목록 필터 |
 | `electron/cursor-draw.ts` | 순수 로직: macOS 폴백용 합성 커서 그리기 |
 | `electron/settings.ts` | `userData/settings.json` 읽기/쓰기 |
 | `electron/update-utils.ts` | 순수 로직: macOS 업데이트 zip 선택 |
-| `electron/invariants.test.ts` | §3 핵심 주의사항 및 패키지/IPC 불변식의 기계적 검증 테스트 |
+| `electron/invariants.test.ts` | §3 핵심 주의사항 및 패키지/IPC/보안(`contextIsolation`, `nodeIntegration`) 불변식 테스트 |
 | `src/geometry.ts` | 렌더러 순수 로직: 사각형 정규화, 캔버스 좌표 매핑·클램프, 히스토리 상한 관리 |
 | `electron/*.test.ts`, `src/*.test.ts`, `shared/*.test.ts` | vitest 단위 테스트 (`npm test`). Electron API를 쓰지 않는 모듈만 테스트 대상 |
-| `.github/workflows/ci.yml` | PR/`main` 푸시 시 Windows/macOS 교차 `npm run check` 검증 |
-| `.github/workflows/build.yml` | `v*` 태그 푸시(및 수동 실행) 시 태그-버전 일치 검증, 패키징 빌드, GitHub Release 발행 |
+| `scripts/smoke.mjs` | Playwright `_electron` 기반 스모크 테스트 (`npm run test:smoke`): preload/IPC·설정 영속화·메인 창 오버플로우·콘솔 에러 0건 |
+| `.github/workflows/ci.yml` | PR/`main` 푸시 시 Windows/macOS 교차 `npm run check` + `npm run test:smoke` 검증 |
+| `.github/workflows/build.yml` | `v*` 태그 푸시(및 수동 실행) 시 태그-버전 일치 검증, `check`/`test:smoke`, 패키징 빌드, GitHub Release 발행 |
 
 * 새 로직은 가능하면 Electron/DOM 의존 없는 모듈로 만들고 테스트를 함께 추가합니다. (`vitest.config.ts`는 `vite.config.ts`의 electron 플러그인이 테스트 중 실행되지 않도록 분리되어 있습니다.)
 * `electron/`과 `shared/` 안에서 상대 import는 `./foo.ts`처럼 확장자를 붙입니다. (`tsconfig.node.json`이 `nodenext`)
@@ -77,7 +81,7 @@
 
 ## ⚠️ 3. 핵심 주의사항 및 기술적 함정 (Gotchas)
 
-> 핵심 불변식(macOS `dmg`/`zip` 타겟, Windows 합성 커서 금지, `createFromBitmap` `scaleFactor` 금지, 사용자 동의 업데이트 플래그)은 `electron/invariants.test.ts` 및 `electron/capture-utils.test.ts`에서 기계적으로 검증됩니다.
+> 핵심 불변식(macOS `dmg`/`zip` 타겟, Windows 합성 커서 금지, `createFromBitmap` `scaleFactor` 금지, 사용자 동의 업데이트 플래그, `contextIsolation`/`nodeIntegration` 보안 옵션)은 `electron/invariants.test.ts` 및 `electron/capture-utils.test.ts`에서, PowerShell/C# 구문은 Windows CI의 `electron/windows-scripts.test.ts`에서, 메인 창 스크롤바 방지와 IPC 왕복은 `scripts/smoke.mjs`에서 기계적으로 검증됩니다.
 
 ### 🚨 1) 마우스 커서 캡처 관련 (절대 인위적인 커서 합성 금지)
 * **Windows (`win32`):**
@@ -130,6 +134,9 @@ npm run dev
 
 # 통합 검증 (typecheck + lint + test + build)
 npm run check
+
+# Electron 스모크 테스트 (빌드 후 실행)
+npm run test:smoke
 
 # 개별 검증
 npm run typecheck

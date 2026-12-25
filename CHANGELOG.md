@@ -2,6 +2,12 @@
 
 이 문서는 **MyCap (ScreenCaptureApp)**의 릴리스 히스토리를 최신순으로 기록합니다.
 
+* **v0.0.36**: 하네스 엔지니어링 3단계 개선:
+  * `electron/main.ts`(939줄)를 `electron/updater.ts`(업데이트 상태 머신·macOS 교체 스크립트), `electron/capture.ts`(캡처 파이프라인·3개 보조 윈도우), 얇은 `electron/main.ts`(진입점·트레이·단축키)로 책임 분리.
+  * 4개 `BrowserWindow` 모두 `contextIsolation: true`, `nodeIntegration: false` 명시 및 `electron/invariants.test.ts`를 `electron/*.ts` 전체 스캔으로 확장.
+  * `electron/windows-scripts.test.ts` 추가: 공통 구조 검증 및 Windows CI에서의 실제 PowerShell 파서·내장 C# `Add-Type` 컴파일 검증.
+  * `playwright-core` 기반 Electron 스모크 테스트(`scripts/smoke.mjs`, `npm run test:smoke`) 추가: preload/IPC 왕복, `settings.json` 영속화, 메인 창(440×580) 초기/업데이트 배너 표시 시 오버플로우 방지, 콘솔/`pageerror` 0건 검증.
+  * `.github/workflows/ci.yml` 및 `.github/workflows/build.yml`에 `npm run test:smoke` 단계 통합.
 * **v0.0.35**: 하네스 엔지니어링 2단계 개선:
   * `shared/ipc.ts` 신설로 24개 IPC 채널 상수 및 페이로드/API 타입을 단일 계약으로 통합 (`electron/main.ts`, `electron/preload.ts`, `src/electron.d.ts`, `src/App.tsx` 연동).
   * `tsconfig.app.json`/`tsconfig.node.json`에 `strict: true` 명시, `.oxlintrc.json`에 `typescript/no-explicit-any: error` 추가, `electron/main.ts`의 명시적 `any` 8건 제거(모듈 변수 `isQuitting`, `catch (err: unknown)`) 및 `execFileAsync` 상단 이동.

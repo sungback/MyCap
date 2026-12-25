@@ -90,6 +90,9 @@ npm run dev
 # 통합 검증 (타입 검사 + 린트 + 단위 테스트 + 빌드)
 npm run check
 
+# Electron 스모크 테스트 (IPC, 설정 저장, 메인 창 오버플로우 검증)
+npm run test:smoke
+
 # 개별 실행
 npm run typecheck
 npm run lint
@@ -118,15 +121,20 @@ MyCap/
 ├── shared/
 │   └── ipc.ts               # 메인·프리로드·렌더러 공유 IPC 단일 계약
 ├── electron/
-│   ├── main.ts              # Electron 메인 프로세스 (단축키, 트레이, IPC, 자동 업데이트)
+│   ├── main.ts              # 얇은 앱 진입점 (트레이, 단축키, 생명주기)
+│   ├── capture.ts           # 캡처 파이프라인 및 오버레이·피커·편집기 윈도우
+│   ├── updater.ts           # 자동 업데이트 상태 머신 및 macOS zip 교체
 │   ├── preload.ts           # 보안 IPC 바인딩 (contextBridge)
 │   ├── capture-utils.ts     # 순수 로직: 커서 전략, 물리 좌표 변환, 검은 화면 판정, 창 필터
 │   ├── cursor-draw.ts       # 순수 로직: macOS 폴백용 합성 커서 그리기
 │   ├── settings.ts          # 사용자 설정(settings.json) 읽기/쓰기
 │   ├── update-utils.ts      # 순수 로직: macOS 업데이트 zip 선택
-│   ├── invariants.test.ts   # 핵심 주의사항·패키지·IPC 불변식 테스트
+│   ├── invariants.test.ts   # 핵심 주의사항·패키지·IPC·보안 불변식 테스트
 │   ├── windows-scripts.ts   # Windows 전용 PowerShell 스크립트 상수
+│   ├── windows-scripts.test.ts # PowerShell 구조 및 Windows 파서/C# 컴파일 검증
 │   └── *.test.ts            # vitest 단위 테스트
+├── scripts/
+│   └── smoke.mjs            # Playwright Electron 스모크 테스트
 ├── src/
 │   ├── App.tsx              # 메인 대시보드 뷰
 │   ├── OverlaySelector.tsx  # 화면 영역 선택 오버레이 뷰
