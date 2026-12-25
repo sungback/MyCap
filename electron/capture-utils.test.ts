@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { isBitmapMostlyBlack, isSelectableWindow, parseWindowHandle } from './capture-utils.ts'
+import {
+  getCursorCapturePlan,
+  isBitmapMostlyBlack,
+  isSelectableWindow,
+  parseWindowHandle,
+  toPhysicalCursorPoint,
+  toPhysicalRect,
+} from './capture-utils.ts'
 
 // width x height 크기의 BGRA 비트맵을 한 가지 색으로 채운다.
 function solidBitmap(pixels: number, bgr: [number, number, number]): Uint8Array {
@@ -65,5 +72,65 @@ describe('isSelectableWindow', () => {
 
   it('이름이 정확히 같을 때만 제외한다', () => {
     expect(isSelectableWindow('Status - Chrome')).toBe(true)
+  })
+})
+
+describe('getCursorCapturePlan', () => {
+  it('Windows는 실제 커서 교체만 쓰고 합성 커서 폴백을 절대 쓰지 않는다 (이중 커서 방지)', () => {
+    expect(getCursorCapturePlan('win32')).toEqual({
+      realCapture: 'powershell',
+      fallback: 'none',
+    })
+  })
+
+  it('macOS는 screencapture -C를 우선 쓰고 실패 시 합성 커서로 폴백한다', () => {
+    expect(getCursorCapturePlan('darwin')).toEqual({
+      realCapture: 'screencapture',
+      fallback: 'synthetic',
+    })
+  })
+
+  it('기타 플랫폼은 합성 커서만 사용한다', () => {
+    expect(getCursorCapturePlan('linux')).toEqual({
+      realCapture: 'none',
+      fallback: 'synthetic',
+    })
+  })
+})
+
+describe('toPhysicalCursorPoint', () => {
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 }
+
+  it('디스플레이 안의 논리 좌표를 물리 픽셀로 변환한다', () => {
+    expect(toPhysicalCursorPoint({ x: 100, y: 200 }, bounds, 1.5)).toEqual({ x: 150, y: 300 })
+    expect(toPhysicalCursorPoint({ x: 0, y: 0 }, bounds, 2)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('보조 모니터 오프셋을 빼고 배율을 적용한다', () => {
+    const second = { x: 1920, y: 100, width: 1280, height: 720 }
+    expect(toPhysicalCursorPoint({ x: 2020, y: 150 }, second, 2)).toEqual({ x: 200, y: 100 })
+  })
+
+  it('디스플레이 경계 밖이면 null을 반환한다', () => {
+    expect(toPhysicalCursorPoint({ x: -1, y: 0 }, bounds, 1)).toBeNull()
+    expect(toPhysicalCursorPoint({ x: 1920, y: 0 }, bounds, 1)).toBeNull()
+    expect(toPhysicalCursorPoint({ x: 0, y: 1080 }, bounds, 1)).toBeNull()
+  })
+})
+
+describe('toPhysicalRect', () => {
+  it('정수 및 소수 DPI 배율을 반올림해 물리 픽셀 사각형으로 변환한다', () => {
+    expect(toPhysicalRect({ x: 10, y: 20, width: 300, height: 200 }, 2)).toEqual({
+      x: 20,
+      y: 40,
+      width: 600,
+      height: 400,
+    })
+    expect(toPhysicalRect({ x: 10.2, y: 10.6, width: 100.3, height: 50.7 }, 1.5)).toEqual({
+      x: 15,
+      y: 16,
+      width: 150,
+      height: 76,
+    })
   })
 })

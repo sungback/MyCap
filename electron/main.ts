@@ -32,7 +32,28 @@ import {
 import { drawCursorOnBitmap } from './cursor-draw.ts'
 import { readSettings, writeSettings } from './settings.ts'
 import { pickMacZip } from './update-utils.ts'
-import { isBitmapMostlyBlack, isSelectableWindow, parseWindowHandle } from './capture-utils.ts'
+import {
+  getCursorCapturePlan,
+  isBitmapMostlyBlack,
+  isSelectableWindow,
+  parseWindowHandle,
+  toPhysicalCursorPoint,
+  toPhysicalRect,
+} from './capture-utils.ts'
+import {
+  IPC_CHANNELS,
+  type CaptureDonePayload,
+  type EditorInitPayload,
+  type EditorSavePayload,
+  type OverlayInitPayload,
+  type PickerSource,
+  type SelectionRect,
+  type UpdateInfo,
+  type UpdateStatus,
+} from '../shared/ipc.ts'
+
+const execFileAsync = promisify(execFile)
+let isQuitting = false
 
 const isPortable = Boolean(
   process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE,
@@ -53,13 +74,8 @@ let availableZipUrl: string | null = null
 let availableZipSha512: string | null = null
 let stagedMacApp: string | null = null
 
-function broadcastUpdateStatus(status: {
-  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error'
-  version?: string
-  percent?: number
-  message?: string
-}) {
-  mainWindow?.webContents.send('update:status', status)
+function broadcastUpdateStatus(status: UpdateStatus) {
+  mainWindow?.webContents.send(IPC_CHANNELS.UPDATE_STATUS, status)
 }
 
 function setupAutoUpdater() {
@@ -130,7 +146,7 @@ function setupAutoUpdater() {
         body: `v${info.version} 다운로드가 완료되었습니다.\n재설치를 진행하여 최신 버전을 적용하세요.`,
       })
       notification.on('click', () => {
-        ;(app as any).isQuitting = true
+        isQuitting = true
         autoUpdater.quitAndInstall(true, true)
       })
       notification.show()
@@ -262,7 +278,8 @@ async function finishCapture(image: NativeImage): Promise<string> {
   const filePath = path.join(getSaveDir(), fileName)
   fs.writeFileSync(filePath, pngBuffer)
 
-  mainWindow?.webContents.send('capture:done', { filePath })
+  const captureDone: CaptureDonePayload = { filePath }
+  mainWindow?.webContents.send(IPC_CHANNELS.CAPTURE_DONE, captureDone)
 
   const notification = new Notification({
     title: '화면 캡처 완료',
@@ -357,36 +374,28 @@ async function overlayCursorIfVisible(
 ): Promise<NativeImage> {
   // desktopCapturer는 환경에 따라 커서를 빼므로, 두 OS 모두 실제 커서가 담긴 이미지로 교체한다.
   // 이미지를 통째로 교체하므로 커서가 이중으로 그려지지 않는다. 실패하면 Windows는 원본을 그대로 쓴다.
-  if (process.platform === 'win32') {
+  const plan = getCursorCapturePlan(process.platform)
+
+  if (plan.realCapture === 'powershell') {
     const real = await captureWithRealCursor(image, (out) =>
       runPowerShellScript(WIN_CURSOR_CAPTURE_PS, [out]),
     )
-    return real ?? image
-  }
-
-  // macOS: 실제 커서(색/크기 포함)를 그려 주는 screencapture -C 결과를 쓴다. 실패하면 아래 합성 커서로 대체한다.
-  if (process.platform === 'darwin') {
+    if (real) return real
+  } else if (plan.realCapture === 'screencapture') {
+    // macOS: 실제 커서(색/크기 포함)를 그려 주는 screencapture -C 결과를 쓴다. 실패하면 합성 커서로 대체한다.
     const real = await captureWithRealCursor(image, (out) =>
       execFileAsync('/usr/sbin/screencapture', ['-C', '-x', out]),
     )
     if (real) return real
   }
 
+  if (plan.fallback !== 'synthetic') return image
+
   try {
-    const { bounds, scaleFactor } = display
-    if (
-      cursorPoint.x < bounds.x ||
-      cursorPoint.x >= bounds.x + bounds.width ||
-      cursorPoint.y < bounds.y ||
-      cursorPoint.y >= bounds.y + bounds.height
-    ) {
-      return image
-    }
+    const physicalPoint = toPhysicalCursorPoint(cursorPoint, display.bounds, display.scaleFactor)
+    if (!physicalPoint) return image
 
-    const cursorX = Math.round((cursorPoint.x - bounds.x) * scaleFactor)
-    const cursorY = Math.round((cursorPoint.y - bounds.y) * scaleFactor)
-
-    return drawCursorOnNativeImage(image, cursorX, cursorY, scaleFactor)
+    return drawCursorOnNativeImage(image, physicalPoint.x, physicalPoint.y, display.scaleFactor)
   } catch (err) {
     console.error('Failed to overlay cursor:', err)
     return image
@@ -407,13 +416,11 @@ async function captureFullScreen() {
   await finishCapture(finalImage)
 }
 
-type SelectionRect = { x: number; y: number; width: number; height: number }
-
 function closeOverlay() {
   if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close()
   overlayWindow = null
-  ipcMain.removeAllListeners('overlay:complete')
-  ipcMain.removeAllListeners('overlay:cancel')
+  ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_COMPLETE)
+  ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_CANCEL)
 }
 
 async function startRegionCapture() {
@@ -457,37 +464,32 @@ async function startRegionCapture() {
   const dataUrl = baseImage.toDataURL()
 
   overlayWindow.webContents.once('did-finish-load', () => {
-    overlayWindow?.webContents.send('overlay:init', {
+    const payload: OverlayInitPayload = {
       dataUrl,
       width: bounds.width,
       height: bounds.height,
-    })
+    }
+    overlayWindow?.webContents.send(IPC_CHANNELS.OVERLAY_INIT, payload)
   })
 
   loadPage(overlayWindow, 'overlay.html')
 
-  ipcMain.once('overlay:complete', async (_event, rect: SelectionRect) => {
+  ipcMain.once(IPC_CHANNELS.OVERLAY_COMPLETE, async (_event, rect: SelectionRect) => {
     closeOverlay()
     if (rect.width < 4 || rect.height < 4) return
 
-    const pixelRect = {
-      x: Math.round(rect.x * scaleFactor),
-      y: Math.round(rect.y * scaleFactor),
-      width: Math.round(rect.width * scaleFactor),
-      height: Math.round(rect.height * scaleFactor),
-    }
-    const cropped = baseImage.crop(pixelRect)
+    const cropped = baseImage.crop(toPhysicalRect(rect, scaleFactor))
     await finishCapture(cropped)
   })
 
-  ipcMain.once('overlay:cancel', () => closeOverlay())
+  ipcMain.once(IPC_CHANNELS.OVERLAY_CANCEL, () => closeOverlay())
 
   const win = overlayWindow
   win.on('closed', () => {
     if (overlayWindow === win) {
       overlayWindow = null
-      ipcMain.removeAllListeners('overlay:complete')
-      ipcMain.removeAllListeners('overlay:cancel')
+      ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_COMPLETE)
+      ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_CANCEL)
     }
   })
 }
@@ -528,8 +530,8 @@ async function recoverBlackWindowCapture(
 function closePicker() {
   if (pickerWindow && !pickerWindow.isDestroyed()) pickerWindow.close()
   pickerWindow = null
-  ipcMain.removeAllListeners('picker:select')
-  ipcMain.removeAllListeners('picker:cancel')
+  ipcMain.removeAllListeners(IPC_CHANNELS.PICKER_SELECT)
+  ipcMain.removeAllListeners(IPC_CHANNELS.PICKER_CANCEL)
 }
 
 async function startWindowCapture() {
@@ -568,15 +570,17 @@ async function startWindowCapture() {
   pickerWindow.focus()
 
   pickerWindow.webContents.once('did-finish-load', () => {
-    pickerWindow?.webContents.send(
-      'picker:init',
-      candidates.map((s) => ({ id: s.id, name: s.name, thumbnailDataUrl: s.thumbnail.toDataURL() })),
-    )
+    const payload: PickerSource[] = candidates.map((s) => ({
+      id: s.id,
+      name: s.name,
+      thumbnailDataUrl: s.thumbnail.toDataURL(),
+    }))
+    pickerWindow?.webContents.send(IPC_CHANNELS.PICKER_INIT, payload)
   })
 
   loadPage(pickerWindow, 'picker.html')
 
-  ipcMain.once('picker:select', async (_event, sourceId: string) => {
+  ipcMain.once(IPC_CHANNELS.PICKER_SELECT, async (_event, sourceId: string) => {
     closePicker()
 
     const fullSources = await desktopCapturer.getSources({
@@ -591,14 +595,14 @@ async function startWindowCapture() {
     await finishCapture(await recoverBlackWindowCapture(selected.thumbnail, sourceId))
   })
 
-  ipcMain.once('picker:cancel', () => closePicker())
+  ipcMain.once(IPC_CHANNELS.PICKER_CANCEL, () => closePicker())
 
   const win = pickerWindow
   win.on('closed', () => {
     if (pickerWindow === win) {
       pickerWindow = null
-      ipcMain.removeAllListeners('picker:select')
-      ipcMain.removeAllListeners('picker:cancel')
+      ipcMain.removeAllListeners(IPC_CHANNELS.PICKER_SELECT)
+      ipcMain.removeAllListeners(IPC_CHANNELS.PICKER_CANCEL)
     }
   })
 }
@@ -606,8 +610,8 @@ async function startWindowCapture() {
 function closeEditor() {
   if (editorWindow && !editorWindow.isDestroyed()) editorWindow.close()
   editorWindow = null
-  ipcMain.removeHandler('editor:save')
-  ipcMain.removeAllListeners('editor:close')
+  ipcMain.removeHandler(IPC_CHANNELS.EDITOR_SAVE)
+  ipcMain.removeAllListeners(IPC_CHANNELS.EDITOR_CLOSE)
 }
 
 function openEditorWindow(image: NativeImage, filePath: string) {
@@ -635,16 +639,17 @@ function openEditorWindow(image: NativeImage, filePath: string) {
   editorWindow.focus()
 
   editorWindow.webContents.once('did-finish-load', () => {
-    editorWindow?.webContents.send('editor:init', {
+    const payload: EditorInitPayload = {
       dataUrl: image.toDataURL(),
       filePath,
-    })
+    }
+    editorWindow?.webContents.send(IPC_CHANNELS.EDITOR_INIT, payload)
     editorWindow?.focus()
   })
 
   loadPage(editorWindow, 'editor.html')
 
-  ipcMain.handle('editor:save', async (_event, payload: { dataUrl: string }) => {
+  ipcMain.handle(IPC_CHANNELS.EDITOR_SAVE, async (_event, payload: EditorSavePayload) => {
     const base64 = payload.dataUrl.replace(/^data:image\/png;base64,/, '')
     const buffer = Buffer.from(base64, 'base64')
     fs.writeFileSync(filePath, buffer)
@@ -656,14 +661,14 @@ function openEditorWindow(image: NativeImage, filePath: string) {
     }).show()
   })
 
-  ipcMain.once('editor:close', () => closeEditor())
+  ipcMain.once(IPC_CHANNELS.EDITOR_CLOSE, () => closeEditor())
 
   const win = editorWindow
   win.on('closed', () => {
     if (editorWindow === win) {
       editorWindow = null
-      ipcMain.removeHandler('editor:save')
-      ipcMain.removeAllListeners('editor:close')
+      ipcMain.removeHandler(IPC_CHANNELS.EDITOR_SAVE)
+      ipcMain.removeAllListeners(IPC_CHANNELS.EDITOR_CLOSE)
     }
   })
 }
@@ -682,7 +687,7 @@ function createWindow() {
   })
 
   mainWindow.on('close', (event) => {
-    if (!(app as any).isQuitting) {
+    if (!isQuitting) {
       event.preventDefault()
       mainWindow?.hide()
     }
@@ -704,7 +709,7 @@ function buildTrayMenu() {
       click: (menuItem) => {
         setIncludeCursor(menuItem.checked)
         updateTrayMenu()
-        mainWindow?.webContents.send('capture:cursorChanged', includeCursor)
+        mainWindow?.webContents.send(IPC_CHANNELS.CAPTURE_CURSOR_CHANGED, includeCursor)
       },
     },
     { type: 'separator' },
@@ -714,7 +719,7 @@ function buildTrayMenu() {
     {
       label: '종료',
       click: () => {
-        ;(app as any).isQuitting = true
+        isQuitting = true
         app.quit()
       },
     },
@@ -739,24 +744,25 @@ function createTray() {
   tray.on('click', () => mainWindow?.show())
 }
 
-ipcMain.handle('capture:trigger', () => captureFullScreen())
-ipcMain.handle('capture:triggerRegion', () => startRegionCapture())
-ipcMain.handle('capture:triggerWindow', () => startWindowCapture())
-ipcMain.handle('capture:getIncludeCursor', () => includeCursor)
-ipcMain.handle('app:getOpenAtLogin', () => canAutoLaunch && app.getLoginItemSettings(LOGIN_ITEM_ARGS).openAtLogin)
-ipcMain.handle('app:setOpenAtLogin', (_event, value: boolean) => {
+ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER, () => captureFullScreen())
+ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER_REGION, () => startRegionCapture())
+ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER_WINDOW, () => startWindowCapture())
+ipcMain.handle(IPC_CHANNELS.CAPTURE_GET_INCLUDE_CURSOR, () => includeCursor)
+ipcMain.handle(
+  IPC_CHANNELS.APP_GET_OPEN_AT_LOGIN,
+  () => canAutoLaunch && app.getLoginItemSettings(LOGIN_ITEM_ARGS).openAtLogin,
+)
+ipcMain.handle(IPC_CHANNELS.APP_SET_OPEN_AT_LOGIN, (_event, value: boolean) => {
   if (!canAutoLaunch) return false
   app.setLoginItemSettings({ openAtLogin: Boolean(value), ...LOGIN_ITEM_ARGS })
   return app.getLoginItemSettings(LOGIN_ITEM_ARGS).openAtLogin
 })
-ipcMain.handle('capture:setIncludeCursor', (_event, value: boolean) => {
+ipcMain.handle(IPC_CHANNELS.CAPTURE_SET_INCLUDE_CURSOR, (_event, value: boolean) => {
   setIncludeCursor(Boolean(value))
   updateTrayMenu()
-  mainWindow?.webContents.send('capture:cursorChanged', includeCursor)
+  mainWindow?.webContents.send(IPC_CHANNELS.CAPTURE_CURSOR_CHANGED, includeCursor)
   return includeCursor
 })
-
-const execFileAsync = promisify(execFile)
 
 async function downloadFile(url: string, destPath: string): Promise<void> {
   const response = await fetch(url)
@@ -824,19 +830,22 @@ function applyMacUpdate(): boolean {
     detached: true,
     stdio: 'ignore',
   }).unref()
-  ;(app as any).isQuitting = true
+  isQuitting = true
   app.quit()
   return true
 }
 
-ipcMain.handle('update:getInfo', () => ({
-  version: app.getVersion(),
-  isPortable,
-  canAutoLaunch,
-  platform: process.platform,
-}))
-ipcMain.handle('update:check', () => checkForUpdates(true))
-ipcMain.handle('update:startDownload', async () => {
+ipcMain.handle(
+  IPC_CHANNELS.UPDATE_GET_INFO,
+  (): UpdateInfo => ({
+    version: app.getVersion(),
+    isPortable,
+    canAutoLaunch,
+    platform: process.platform,
+  }),
+)
+ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () => checkForUpdates(true))
+ipcMain.handle(IPC_CHANNELS.UPDATE_START_DOWNLOAD, async () => {
   broadcastUpdateStatus({ state: 'downloading', percent: 0 })
 
   if (process.platform === 'darwin') {
@@ -859,7 +868,7 @@ ipcMain.handle('update:startDownload', async () => {
         applyMacUpdate()
       })
       notification.show()
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('macOS update download failed:', err)
       broadcastUpdateStatus({
         state: 'error',
@@ -871,7 +880,7 @@ ipcMain.handle('update:startDownload', async () => {
 
   try {
     await autoUpdater.downloadUpdate()
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Download update failed:', err)
     broadcastUpdateStatus({
       state: 'error',
@@ -879,7 +888,7 @@ ipcMain.handle('update:startDownload', async () => {
     })
   }
 })
-ipcMain.handle('update:restart', async () => {
+ipcMain.handle(IPC_CHANNELS.UPDATE_RESTART, async () => {
   if (process.platform === 'darwin') {
     if (!applyMacUpdate()) {
       // /Applications 쓰기 권한이 없는 등 자동 교체가 불가능한 경우
@@ -887,10 +896,10 @@ ipcMain.handle('update:restart', async () => {
     }
     return
   }
-  ;(app as any).isQuitting = true
+  isQuitting = true
   autoUpdater.quitAndInstall(true, true)
 })
-ipcMain.handle('update:openDownloadPage', () => {
+ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE, () => {
   shell.openExternal('https://github.com/sungback/MyCap/releases/latest')
 })
 
@@ -916,7 +925,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
-  ;(app as any).isQuitting = true
+  isQuitting = true
 })
 
 app.on('will-quit', () => {

@@ -1,16 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-
-type Point = { x: number; y: number }
-type Rect = { x: number; y: number; width: number; height: number }
-
-function toRect(start: Point, current: Point): Rect {
-  return {
-    x: Math.min(start.x, current.x),
-    y: Math.min(start.y, current.y),
-    width: Math.abs(current.x - start.x),
-    height: Math.abs(current.y - start.y),
-  }
-}
+import { normalizeRect, type Point } from './geometry.ts'
 
 export default function OverlaySelector() {
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null)
@@ -48,13 +37,13 @@ export default function OverlaySelector() {
 
   const handleMouseUp = () => {
     if (!start || !current) return
-    const rect = toRect(start, current)
+    const rect = normalizeRect(start, current)
     window.overlayApi?.completeSelection(rect)
     setStart(null)
     setCurrent(null)
   }
 
-  const rect = start && current ? toRect(start, current) : null
+  const rect = start && current ? normalizeRect(start, current) : null
 
   return (
     <div

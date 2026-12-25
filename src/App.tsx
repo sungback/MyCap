@@ -1,25 +1,14 @@
 import { useEffect, useState } from 'react'
+import type { UpdateInfo, UpdateStatus } from '../shared/ipc.ts'
 import './App.css'
-
-type UpdateState = {
-  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error'
-  version?: string
-  percent?: number
-  message?: string
-}
 
 function App() {
   const [lastCapture, setLastCapture] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
-  const [versionInfo, setVersionInfo] = useState<{
-    version: string
-    isPortable: boolean
-    canAutoLaunch?: boolean
-    platform?: string
-  } | null>(null)
+  const [versionInfo, setVersionInfo] = useState<UpdateInfo | null>(null)
   const [includeCursor, setIncludeCursor] = useState(false)
   const [openAtLogin, setOpenAtLogin] = useState(false)
-  const [updateStatus, setUpdateStatus] = useState<UpdateState>({ state: 'idle' })
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' })
 
   useEffect(() => {
     const unsubscribeCapture = window.captureApi?.onCaptureDone(({ filePath }) => {

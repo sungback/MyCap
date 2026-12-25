@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { mapClientPointToCanvas, normalizeRect, pushBoundedHistory, type Point } from './geometry.ts'
 
-type Point = { x: number; y: number }
 type Tool = 'arrow' | 'rect' | 'text' | 'blur'
 
 const STROKE_COLOR = '#ef4444'
@@ -40,15 +40,6 @@ function drawRect(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
   ctx.strokeRect(from.x, from.y, to.x - from.x, to.y - from.y)
 }
 
-function normalizeRect(from: Point, to: Point) {
-  return {
-    x: Math.min(from.x, to.x),
-    y: Math.min(from.y, to.y),
-    width: Math.abs(to.x - from.x),
-    height: Math.abs(to.y - from.y),
-  }
-}
-
 function applyBlur(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
   const rect = normalizeRect(from, to)
   if (rect.width < 2 || rect.height < 2) return
@@ -79,21 +70,17 @@ function getCanvasPoint(
   event: { clientX: number; clientY: number },
 ): Point {
   const rect = canvas.getBoundingClientRect()
-  const scaleX = canvas.width / rect.width
-  const scaleY = canvas.height / rect.height
-  const x = (event.clientX - rect.left) * scaleX
-  const y = (event.clientY - rect.top) * scaleY
-  return {
-    x: Math.min(Math.max(x, 0), canvas.width),
-    y: Math.min(Math.max(y, 0), canvas.height),
-  }
+  return mapClientPointToCanvas(
+    { x: event.clientX, y: event.clientY },
+    rect,
+    { width: canvas.width, height: canvas.height },
+  )
 }
 
 function pushCanvasHistory(history: ImageData[], canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  history.push(ctx.getImageData(0, 0, canvas.width, canvas.height))
-  if (history.length > 20) history.shift()
+  pushBoundedHistory(history, ctx.getImageData(0, 0, canvas.width, canvas.height), 20)
 }
 
 export default function EditorCanvas() {

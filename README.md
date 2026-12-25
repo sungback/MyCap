@@ -115,13 +115,16 @@ MyCap/
 ├── .github/workflows/
 │   ├── ci.yml               # PR/main 교차 플랫폼 검증 워크플로우
 │   └── build.yml            # 태그 기반 패키징 빌드 및 릴리스 발행 워크플로우
+├── shared/
+│   └── ipc.ts               # 메인·프리로드·렌더러 공유 IPC 단일 계약
 ├── electron/
 │   ├── main.ts              # Electron 메인 프로세스 (단축키, 트레이, IPC, 자동 업데이트)
 │   ├── preload.ts           # 보안 IPC 바인딩 (contextBridge)
-│   ├── capture-utils.ts     # 순수 로직: 검은 화면 판정, 창 핸들 파싱, 창 목록 필터
+│   ├── capture-utils.ts     # 순수 로직: 커서 전략, 물리 좌표 변환, 검은 화면 판정, 창 필터
 │   ├── cursor-draw.ts       # 순수 로직: macOS 폴백용 합성 커서 그리기
 │   ├── settings.ts          # 사용자 설정(settings.json) 읽기/쓰기
 │   ├── update-utils.ts      # 순수 로직: macOS 업데이트 zip 선택
+│   ├── invariants.test.ts   # 핵심 주의사항·패키지·IPC 불변식 테스트
 │   ├── windows-scripts.ts   # Windows 전용 PowerShell 스크립트 상수
 │   └── *.test.ts            # vitest 단위 테스트
 ├── src/
@@ -129,6 +132,8 @@ MyCap/
 │   ├── OverlaySelector.tsx  # 화면 영역 선택 오버레이 뷰
 │   ├── WindowPicker.tsx     # 실행 중인 창 목록 선택 뷰
 │   ├── EditorCanvas.tsx     # 캡처 이미지 편집/주석 캔버스
+│   ├── geometry.ts          # 렌더러 순수 좌표·히스토리 유틸
+│   ├── geometry.test.ts     # geometry 유틸 단위 테스트
 │   └── ...
 ├── build/                   # 앱 아이콘 리소스 (.ico, .icns)
 ├── AGENTS.md                # 개발 규칙, 아키텍처 및 주의사항 가이드

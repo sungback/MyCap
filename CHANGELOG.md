@@ -2,6 +2,12 @@
 
 이 문서는 **MyCap (ScreenCaptureApp)**의 릴리스 히스토리를 최신순으로 기록합니다.
 
+* **v0.0.35**: 하네스 엔지니어링 2단계 개선:
+  * `shared/ipc.ts` 신설로 24개 IPC 채널 상수 및 페이로드/API 타입을 단일 계약으로 통합 (`electron/main.ts`, `electron/preload.ts`, `src/electron.d.ts`, `src/App.tsx` 연동).
+  * `tsconfig.app.json`/`tsconfig.node.json`에 `strict: true` 명시, `.oxlintrc.json`에 `typescript/no-explicit-any: error` 추가, `electron/main.ts`의 명시적 `any` 8건 제거(모듈 변수 `isQuitting`, `catch (err: unknown)`) 및 `execFileAsync` 상단 이동.
+  * 커서 캡처 전략·물리 좌표 변환 로직을 `electron/capture-utils.ts`로, 렌더러 좌표·히스토리 로직을 `src/geometry.ts`로 추출하고 단위 테스트 추가 (`vitest.config.ts`에 `src/**/*.test.ts`, `shared/**/*.test.ts` 포함).
+  * `electron/invariants.test.ts` 추가로 `AGENTS.md` §3 핵심 불변식(macOS `dmg`/`zip`, Windows `nsis`/`portable`, lockfile 버전 일치, IPC 채널 중복 금지, `createFromBitmap` `scaleFactor` 금지, 사용자 동의 업데이트 정책)을 기계적으로 검증.
+  * `electron/settings.test.ts`의 의도된 `ENOENT` 에러 로그를 `vi.spyOn`으로 정리해 테스트 출력 노이즈 제거.
 * **v0.0.34**: 하네스 엔지니어링 1단계 개선:
   * `package.json`에 `typecheck`(`tsc -b`), `check`(`typecheck && lint && test && build`), `engines.node >= 22.12.0` 추가 및 `oxlint --deny-warnings` 적용.
   * PR/`main` 푸시용 교차 플랫폼 검증 워크플로우(`.github/workflows/ci.yml`, Windows/macOS, Node 24, npm 캐시) 추가.

@@ -46,19 +46,23 @@
 
 | 파일 | 역할 |
 | :--- | :--- |
+| `shared/ipc.ts` | 메인·프리로드·렌더러가 공유하는 IPC 단일 계약 (`IPC_CHANNELS`, 페이로드·API 타입) |
 | `electron/main.ts` | 앱 진입점: 윈도우/트레이/단축키/IPC/업데이트 연결 (Electron API 의존 코드) |
-| `electron/preload.ts` | 렌더러에 노출하는 IPC API |
+| `electron/preload.ts` | 렌더러에 노출하는 IPC API (`shared/ipc.ts` 타입 준수) |
 | `electron/windows-scripts.ts` | Windows 전용 PowerShell 스크립트 상수 (커서 캡처, PrintWindow, 화면 영역 캡처) |
-| `electron/capture-utils.ts` | 순수 로직: 검은 화면 판정, 창 핸들 파싱, 창 목록 필터 |
+| `electron/capture-utils.ts` | 순수 로직: 커서 캡처 전략, 물리 좌표 변환, 검은 화면 판정, 창 핸들 파싱, 창 목록 필터 |
 | `electron/cursor-draw.ts` | 순수 로직: macOS 폴백용 합성 커서 그리기 |
 | `electron/settings.ts` | `userData/settings.json` 읽기/쓰기 |
 | `electron/update-utils.ts` | 순수 로직: macOS 업데이트 zip 선택 |
-| `electron/*.test.ts` | vitest 단위 테스트 (`npm test`). Electron API를 쓰지 않는 모듈만 테스트 대상 |
+| `electron/invariants.test.ts` | §3 핵심 주의사항 및 패키지/IPC 불변식의 기계적 검증 테스트 |
+| `src/geometry.ts` | 렌더러 순수 로직: 사각형 정규화, 캔버스 좌표 매핑·클램프, 히스토리 상한 관리 |
+| `electron/*.test.ts`, `src/*.test.ts`, `shared/*.test.ts` | vitest 단위 테스트 (`npm test`). Electron API를 쓰지 않는 모듈만 테스트 대상 |
 | `.github/workflows/ci.yml` | PR/`main` 푸시 시 Windows/macOS 교차 `npm run check` 검증 |
 | `.github/workflows/build.yml` | `v*` 태그 푸시(및 수동 실행) 시 태그-버전 일치 검증, 패키징 빌드, GitHub Release 발행 |
 
-* 새 로직은 가능하면 Electron 의존 없는 모듈로 만들고 테스트를 함께 추가합니다. (`vitest.config.ts`는 `vite.config.ts`의 electron 플러그인이 테스트 중 실행되지 않도록 분리되어 있습니다.)
-* `electron/` 안에서 상대 import는 `./foo.ts`처럼 확장자를 붙입니다. (`tsconfig.node.json`이 `nodenext`)
+* 새 로직은 가능하면 Electron/DOM 의존 없는 모듈로 만들고 테스트를 함께 추가합니다. (`vitest.config.ts`는 `vite.config.ts`의 electron 플러그인이 테스트 중 실행되지 않도록 분리되어 있습니다.)
+* `electron/`과 `shared/` 안에서 상대 import는 `./foo.ts`처럼 확장자를 붙입니다. (`tsconfig.node.json`이 `nodenext`)
+* IPC 채널·페이로드·API 변경은 반드시 `shared/ipc.ts`를 먼저 수정합니다. (`strict: true`, `typescript/no-explicit-any: error` 적용)
 
 앱은 용도별로 독립된 4개의 Electron 윈도우로 구성됩니다:
 
@@ -72,6 +76,8 @@
 ---
 
 ## ⚠️ 3. 핵심 주의사항 및 기술적 함정 (Gotchas)
+
+> 핵심 불변식(macOS `dmg`/`zip` 타겟, Windows 합성 커서 금지, `createFromBitmap` `scaleFactor` 금지, 사용자 동의 업데이트 플래그)은 `electron/invariants.test.ts` 및 `electron/capture-utils.test.ts`에서 기계적으로 검증됩니다.
 
 ### 🚨 1) 마우스 커서 캡처 관련 (절대 인위적인 커서 합성 금지)
 * **Windows (`win32`):**

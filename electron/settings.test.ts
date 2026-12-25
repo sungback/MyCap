@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readSettings, writeSettings } from './settings.ts'
 
 let dir: string
@@ -34,6 +34,14 @@ describe('settings', () => {
   })
 
   it('저장 경로가 잘못돼도 예외를 던지지 않는다', () => {
-    expect(() => writeSettings(path.join(dir, 'no', 'such', 'dir', 's.json'), { includeCursor: true })).not.toThrow()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() =>
+        writeSettings(path.join(dir, 'no', 'such', 'dir', 's.json'), { includeCursor: true }),
+      ).not.toThrow()
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 })

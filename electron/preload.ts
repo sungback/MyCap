@@ -1,91 +1,86 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import {
+  IPC_CHANNELS,
+  type CaptureApi,
+  type CaptureDonePayload,
+  type EditorApi,
+  type EditorInitPayload,
+  type OverlayApi,
+  type OverlayInitPayload,
+  type PickerApi,
+  type PickerSource,
+  type SelectionRect,
+  type UpdateApi,
+  type UpdateStatus,
+} from '../shared/ipc.ts'
 
-contextBridge.exposeInMainWorld('captureApi', {
-  triggerCapture: () => ipcRenderer.invoke('capture:trigger'),
-  triggerRegionCapture: () => ipcRenderer.invoke('capture:triggerRegion'),
-  triggerWindowCapture: () => ipcRenderer.invoke('capture:triggerWindow'),
-  getIncludeCursor: () => ipcRenderer.invoke('capture:getIncludeCursor'),
-  setIncludeCursor: (value: boolean) => ipcRenderer.invoke('capture:setIncludeCursor', value),
-  getOpenAtLogin: () => ipcRenderer.invoke('app:getOpenAtLogin'),
-  setOpenAtLogin: (value: boolean) => ipcRenderer.invoke('app:setOpenAtLogin', value),
+const captureApi: CaptureApi = {
+  triggerCapture: () => ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_TRIGGER),
+  triggerRegionCapture: () => ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_TRIGGER_REGION),
+  triggerWindowCapture: () => ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_TRIGGER_WINDOW),
+  getIncludeCursor: () => ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_GET_INCLUDE_CURSOR),
+  setIncludeCursor: (value: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_SET_INCLUDE_CURSOR, value),
+  getOpenAtLogin: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_OPEN_AT_LOGIN),
+  setOpenAtLogin: (value: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OPEN_AT_LOGIN, value),
   onCursorChanged: (callback: (includeCursor: boolean) => void) => {
     const listener = (_event: unknown, val: boolean) => callback(val)
-    ipcRenderer.on('capture:cursorChanged', listener)
-    return () => ipcRenderer.removeListener('capture:cursorChanged', listener)
+    ipcRenderer.on(IPC_CHANNELS.CAPTURE_CURSOR_CHANGED, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CAPTURE_CURSOR_CHANGED, listener)
   },
-  onCaptureDone: (callback: (payload: { filePath: string }) => void) => {
-    const listener = (_event: unknown, payload: { filePath: string }) => callback(payload)
-    ipcRenderer.on('capture:done', listener)
-    return () => ipcRenderer.removeListener('capture:done', listener)
+  onCaptureDone: (callback: (payload: CaptureDonePayload) => void) => {
+    const listener = (_event: unknown, payload: CaptureDonePayload) => callback(payload)
+    ipcRenderer.on(IPC_CHANNELS.CAPTURE_DONE, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CAPTURE_DONE, listener)
   },
-})
+}
 
-contextBridge.exposeInMainWorld('overlayApi', {
-  onInit: (
-    callback: (payload: { dataUrl: string; width: number; height: number }) => void,
-  ) => {
-    const listener = (
-      _event: unknown,
-      payload: { dataUrl: string; width: number; height: number },
-    ) => callback(payload)
-    ipcRenderer.on('overlay:init', listener)
-    return () => ipcRenderer.removeListener('overlay:init', listener)
+const overlayApi: OverlayApi = {
+  onInit: (callback: (payload: OverlayInitPayload) => void) => {
+    const listener = (_event: unknown, payload: OverlayInitPayload) => callback(payload)
+    ipcRenderer.on(IPC_CHANNELS.OVERLAY_INIT, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.OVERLAY_INIT, listener)
   },
-  completeSelection: (rect: { x: number; y: number; width: number; height: number }) =>
-    ipcRenderer.send('overlay:complete', rect),
-  cancel: () => ipcRenderer.send('overlay:cancel'),
-})
+  completeSelection: (rect: SelectionRect) => ipcRenderer.send(IPC_CHANNELS.OVERLAY_COMPLETE, rect),
+  cancel: () => ipcRenderer.send(IPC_CHANNELS.OVERLAY_CANCEL),
+}
 
-contextBridge.exposeInMainWorld('pickerApi', {
-  onInit: (
-    callback: (sources: { id: string; name: string; thumbnailDataUrl: string }[]) => void,
-  ) => {
-    const listener = (
-      _event: unknown,
-      sources: { id: string; name: string; thumbnailDataUrl: string }[],
-    ) => callback(sources)
-    ipcRenderer.on('picker:init', listener)
-    return () => ipcRenderer.removeListener('picker:init', listener)
+const pickerApi: PickerApi = {
+  onInit: (callback: (sources: PickerSource[]) => void) => {
+    const listener = (_event: unknown, sources: PickerSource[]) => callback(sources)
+    ipcRenderer.on(IPC_CHANNELS.PICKER_INIT, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.PICKER_INIT, listener)
   },
-  select: (id: string) => ipcRenderer.send('picker:select', id),
-  cancel: () => ipcRenderer.send('picker:cancel'),
-})
+  select: (id: string) => ipcRenderer.send(IPC_CHANNELS.PICKER_SELECT, id),
+  cancel: () => ipcRenderer.send(IPC_CHANNELS.PICKER_CANCEL),
+}
 
-contextBridge.exposeInMainWorld('editorApi', {
-  onInit: (callback: (payload: { dataUrl: string; filePath: string }) => void) => {
-    const listener = (_event: unknown, payload: { dataUrl: string; filePath: string }) =>
-      callback(payload)
-    ipcRenderer.on('editor:init', listener)
-    return () => ipcRenderer.removeListener('editor:init', listener)
+const editorApi: EditorApi = {
+  onInit: (callback: (payload: EditorInitPayload) => void) => {
+    const listener = (_event: unknown, payload: EditorInitPayload) => callback(payload)
+    ipcRenderer.on(IPC_CHANNELS.EDITOR_INIT, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.EDITOR_INIT, listener)
   },
-  save: (dataUrl: string) => ipcRenderer.invoke('editor:save', { dataUrl }),
-  close: () => ipcRenderer.send('editor:close'),
-})
+  save: (dataUrl: string) => ipcRenderer.invoke(IPC_CHANNELS.EDITOR_SAVE, { dataUrl }),
+  close: () => ipcRenderer.send(IPC_CHANNELS.EDITOR_CLOSE),
+}
 
-contextBridge.exposeInMainWorld('updateApi', {
-  getInfo: () => ipcRenderer.invoke('update:getInfo'),
-  checkForUpdates: () => ipcRenderer.invoke('update:check'),
-  startDownload: () => ipcRenderer.invoke('update:startDownload'),
-  restartAndInstall: () => ipcRenderer.invoke('update:restart'),
-  openDownloadPage: () => ipcRenderer.invoke('update:openDownloadPage'),
-  onStatusChange: (
-    callback: (status: {
-      state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error'
-      version?: string
-      percent?: number
-      message?: string
-    }) => void,
-  ) => {
-    const listener = (
-      _event: unknown,
-      status: {
-        state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error'
-        version?: string
-        percent?: number
-        message?: string
-      },
-    ) => callback(status)
-    ipcRenderer.on('update:status', listener)
-    return () => ipcRenderer.removeListener('update:status', listener)
+const updateApi: UpdateApi = {
+  getInfo: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_INFO),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+  startDownload: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_START_DOWNLOAD),
+  restartAndInstall: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_RESTART),
+  openDownloadPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE),
+  onStatusChange: (callback: (status: UpdateStatus) => void) => {
+    const listener = (_event: unknown, status: UpdateStatus) => callback(status)
+    ipcRenderer.on(IPC_CHANNELS.UPDATE_STATUS, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.UPDATE_STATUS, listener)
   },
-})
+}
+
+contextBridge.exposeInMainWorld('captureApi', captureApi)
+contextBridge.exposeInMainWorld('overlayApi', overlayApi)
+contextBridge.exposeInMainWorld('pickerApi', pickerApi)
+contextBridge.exposeInMainWorld('editorApi', editorApi)
+contextBridge.exposeInMainWorld('updateApi', updateApi)
