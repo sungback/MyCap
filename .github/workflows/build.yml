@@ -36,7 +36,16 @@ jobs:
       - name: Verify tag matches package.json version
         if: github.ref_type == 'tag'
         shell: bash
-        run: node -e "const fs = require('node:fs'); const expected = 'v' + JSON.parse(fs.readFileSync('package.json', 'utf8')).version; const actual = process.env.GITHUB_REF_NAME; if (actual !== expected) { console.error('Tag mismatch: expected ' + expected + ', got ' + actual); process.exit(1); }"
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const expected = 'v' + JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+            const actual = process.env.GITHUB_REF_NAME;
+            if (actual !== expected) {
+              console.error('Tag mismatch: expected ' + expected + ', got ' + actual);
+              process.exit(1);
+            }
+          "
 
       - uses: actions/setup-node@v4
         with:
