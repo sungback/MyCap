@@ -85,12 +85,15 @@ npm install
 npm run dev
 ```
 
-### 3. 코드 린트 및 번들 빌드 검사
+### 3. 코드 검증 및 번들 빌드
 ```bash
-# 코드 린트 (oxlint)
-npm run lint
+# 통합 검증 (타입 검사 + 린트 + 단위 테스트 + 빌드)
+npm run check
 
-# 타입 검사 및 프론트엔드/메인 번들 빌드
+# 개별 실행
+npm run typecheck
+npm run lint
+npm test
 npm run build
 ```
 
@@ -109,10 +112,18 @@ npm run dist:mac
 
 ```
 MyCap/
-├── .github/workflows/       # GitHub Actions 릴리스 자동화 워크플로우
+├── .github/workflows/
+│   ├── ci.yml               # PR/main 교차 플랫폼 검증 워크플로우
+│   └── build.yml            # 태그 기반 패키징 빌드 및 릴리스 발행 워크플로우
 ├── electron/
 │   ├── main.ts              # Electron 메인 프로세스 (단축키, 트레이, IPC, 자동 업데이트)
-│   └── preload.ts           # 보안 IPC 바인딩 (contextBridge)
+│   ├── preload.ts           # 보안 IPC 바인딩 (contextBridge)
+│   ├── capture-utils.ts     # 순수 로직: 검은 화면 판정, 창 핸들 파싱, 창 목록 필터
+│   ├── cursor-draw.ts       # 순수 로직: macOS 폴백용 합성 커서 그리기
+│   ├── settings.ts          # 사용자 설정(settings.json) 읽기/쓰기
+│   ├── update-utils.ts      # 순수 로직: macOS 업데이트 zip 선택
+│   ├── windows-scripts.ts   # Windows 전용 PowerShell 스크립트 상수
+│   └── *.test.ts            # vitest 단위 테스트
 ├── src/
 │   ├── App.tsx              # 메인 대시보드 뷰
 │   ├── OverlaySelector.tsx  # 화면 영역 선택 오버레이 뷰
@@ -120,8 +131,11 @@ MyCap/
 │   ├── EditorCanvas.tsx     # 캡처 이미지 편집/주석 캔버스
 │   └── ...
 ├── build/                   # 앱 아이콘 리소스 (.ico, .icns)
+├── AGENTS.md                # 개발 규칙, 아키텍처 및 주의사항 가이드
+├── CHANGELOG.md             # 릴리스 히스토리
 ├── package.json             # 프로젝트 메타데이터 및 빌드 설정
-└── vite.config.ts           # Vite + Electron 멀티 윈도우 번들러 설정
+├── vite.config.ts           # Vite + Electron 멀티 윈도우 번들러 설정
+└── vitest.config.ts         # Vitest 단위 테스트 설정
 ```
 
 ---

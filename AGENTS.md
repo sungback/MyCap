@@ -1,6 +1,6 @@
 # AGENTS.md
 
-이 문서는 **MyCap (ScreenCaptureApp)** 프로젝트의 개발 규칙, 아키텍처 원칙, 지금까지의 작업 내역 및 과거에 겪었던 시행착오와 핵심 주의사항을 정리한 가이드입니다.  
+이 문서는 **MyCap (ScreenCaptureApp)** 프로젝트의 개발 규칙, 아키텍처 원칙 및 과거에 겪었던 핵심 주의사항을 정리한 가이드입니다.  
 프로젝트를 유지보수하거나 새 기능을 추가하는 모든 에이전트와 개발자는 작업 전 반드시 이 문서를 숙지해야 합니다.
 
 ---
@@ -9,17 +9,19 @@
 
 1. **기본 릴리스 푸시 자동 수행:**
    * 사용자의 명시적 요청: *"앞으로 다시 얘기하지 않으면 기본으로 릴리스 푸시까지 해줘."*
-   * 코드 수정 및 기능 구현이 완료되면 반드시 아래 릴리스 프로세스까지 완료해야 합니다:
-     1) `npm test ; npm run build ; npm run lint` 검증 (Windows PowerShell 기준)
-     2) `package.json` 버전 패치 올림 (예: `0.0.8` ➡️ `0.0.9`)
-     3) Git 커밋 (`git add . ; git commit -m "..."`)
-     4) Git 태그 생성 (`git tag -a vX.X.X -m "Release vX.X.X"`)
-     5) 원격 푸시 (`git push origin main ; git push origin vX.X.X`)
-     6) GitHub Actions 워크플로우 완료 및 릴리스 배포 확인 (`gh run view ...`)
-2. **Windows PowerShell 명령줄 규칙:**
-   * 개발 환경이 Windows PowerShell이므로 `&&` 연산자 대신 세미콜론(`;`)을 사용해야 합니다.
-3. **문서 및 UI 한글화:**
+   * **적용 대상:** 코드 수정, 기능 구현, 버그 수정, 설정/하네스 변경이 완료된 작업 (읽기 전용 질의·리뷰·조사 작업에는 적용하지 않음).
+   * 완료 시 아래 릴리스 프로세스까지 수행합니다:
+     1) `npm run check` 검증 (fail-fast: `typecheck` → `lint --deny-warnings` → `test` → `build`)
+     2) 버전 패치 올림: `npm version patch --no-git-tag-version` (`package.json`과 `package-lock.json` 동시 갱신)
+     3) `git status`로 의도치 않은 파일이 없는지 확인 후 변경 파일을 **명시적으로 스테이징** (`git add <file1> <file2> ...`, `git add .` 금지)
+     4) Git 커밋 (`git commit -m "..."`)
+     5) Git 태그 생성 (`git tag -a vX.X.X -m "Release vX.X.X"`)
+     6) 원격 푸시 (`git push origin main` 및 `git push origin vX.X.X`)
+     7) GitHub Actions 워크플로우 완료 및 릴리스 배포 확인 (`CI`와 `Build desktop installers` 모두 `gh run list --limit 5` / `gh run view <RUN_ID>`)
+2. **문서 및 UI 한글화:**
    * README, UI 텍스트, 사용자 알림 메시지는 일관되게 깔끔한 한국어로 유지합니다.
+3. **크로스 플랫폼 검증 명령:**
+   * 셸 문법(`&&` / `;`) 차이로 인한 검증 누락을 막기 위해 로컬·CI 모두 `npm run check`를 단일 진입점으로 사용합니다.
 
 ---
 
@@ -28,10 +30,11 @@
 * **앱 이름:** `ScreenCaptureApp` (리포지토리: `sungback/MyCap`)
 * **플랫폼:** Windows 10/11, macOS (Apple Silicon arm64)
 * **런타임 및 프레임워크:**
+  * Node.js `>=22.12.0` (CI 기준 Node 24)
   * Electron 44+
   * React 19, TypeScript 6
   * Vite 8 (`vite-plugin-electron`, `vite-plugin-electron-renderer`)
-  * Oxlint (초고속 Rust 기반 린터)
+  * Oxlint (`--deny-warnings`)
   * `electron-builder` 26 (패키징 및 배포)
   * `electron-updater` 6 (자동 업데이트)
 
@@ -39,18 +42,20 @@
 
 ## 🧩 2. 핵심 아키텍처 및 윈도우 구조
 
-### 소스 구성 (`electron/`)
+### 소스 및 CI 구성
 
 | 파일 | 역할 |
 | :--- | :--- |
-| `main.ts` | 앱 진입점: 윈도우/트레이/단축키/IPC/업데이트 연결 (Electron API 의존 코드) |
-| `preload.ts` | 렌더러에 노출하는 IPC API |
-| `windows-scripts.ts` | Windows 전용 PowerShell 스크립트 상수 (커서 캡처, PrintWindow, 화면 영역 캡처) |
-| `capture-utils.ts` | 순수 로직: 검은 화면 판정, 창 핸들 파싱, 창 목록 필터 |
-| `cursor-draw.ts` | 순수 로직: macOS 폴백용 합성 커서 그리기 |
-| `settings.ts` | `userData/settings.json` 읽기/쓰기 |
-| `update-utils.ts` | 순수 로직: 맥 업데이트 zip 선택 |
-| `*.test.ts` | vitest 단위 테스트 (`npm test`). Electron API를 쓰지 않는 모듈만 테스트 대상 |
+| `electron/main.ts` | 앱 진입점: 윈도우/트레이/단축키/IPC/업데이트 연결 (Electron API 의존 코드) |
+| `electron/preload.ts` | 렌더러에 노출하는 IPC API |
+| `electron/windows-scripts.ts` | Windows 전용 PowerShell 스크립트 상수 (커서 캡처, PrintWindow, 화면 영역 캡처) |
+| `electron/capture-utils.ts` | 순수 로직: 검은 화면 판정, 창 핸들 파싱, 창 목록 필터 |
+| `electron/cursor-draw.ts` | 순수 로직: macOS 폴백용 합성 커서 그리기 |
+| `electron/settings.ts` | `userData/settings.json` 읽기/쓰기 |
+| `electron/update-utils.ts` | 순수 로직: macOS 업데이트 zip 선택 |
+| `electron/*.test.ts` | vitest 단위 테스트 (`npm test`). Electron API를 쓰지 않는 모듈만 테스트 대상 |
+| `.github/workflows/ci.yml` | PR/`main` 푸시 시 Windows/macOS 교차 `npm run check` 검증 |
+| `.github/workflows/build.yml` | `v*` 태그 푸시(및 수동 실행) 시 태그-버전 일치 검증, 패키징 빌드, GitHub Release 발행 |
 
 * 새 로직은 가능하면 Electron 의존 없는 모듈로 만들고 테스트를 함께 추가합니다. (`vitest.config.ts`는 `vite.config.ts`의 electron 플러그인이 테스트 중 실행되지 않도록 분리되어 있습니다.)
 * `electron/` 안에서 상대 import는 `./foo.ts`처럼 확장자를 붙입니다. (`tsconfig.node.json`이 `nodenext`)
@@ -105,74 +110,32 @@
 
 ---
 
-## 📜 4. 릴리스 히스토리 요약
+## 📜 4. 릴리스 히스토리
 
-* **v0.0.3**: 기본 전체화면/영역/창 캡처 및 캔버스 편집기, 트레이 연동.
-* **v0.0.4**: 전면 한국어화, 저장 위치 경로 표시, 메인 창 높이 최적화.
-* **v0.0.5**: 자동 업데이트 UI 안내 기능 추가 및 캡처 버튼별 모던 컬러 테마 적용.
-* **v0.0.6**:
-  * macOS `latest-mac.yml` 누락 해결 (`mac.target: ["dmg", "zip"]` 반영).
-  * UI에 플랫폼별 태그(설치형/무설치/macOS) 표시.
-* **v0.0.7**: 캡처 시 마우스 커서 포함 토글 옵션 및 시스템 트레이 연동 추가.
-* **v0.0.8**:
-  * Windows에서 실 마우스 위에 하얀 가짜 마우스가 덧그려지는 이중 커서 버그 제거.
-  * `NativeImage`의 `scaleFactor` 중복 적용으로 인한 영역 캡처 좌표 잘림/밀림 문제 완전 해결.
-* **v0.0.9**:
-  * 에이전트 개발 지침 및 아키텍처, 과거 오류 및 주의사항을 총정리한 `AGENTS.md` 구축.
-* **v0.0.10**:
-  * Windows 업데이트 다운로드 완료 버튼 문구를 실제 동작에 부합하도록 `[재설치하여 적용]`으로 변경.
-  * macOS를 무설치 모드에서 분리하여 인앱 자동 업데이트(백그라운드 다운로드, 진행률 표시, 재시작 적용) 정상 복원.
-  * 업데이트 오류 시 최신 버전을 바로 다운로드할 수 있는 `[수동 다운로드]` 폴백 버튼 추가.
-* **v0.0.11**:
-  * macOS 캡처 이미지 저장 기본 경로를 `Pictures/ScreenCaptureApp`에서 `Downloads`(`app.getPath('downloads')`) 폴더로 변경.
-* **v0.0.12**:
-  * Windows에서도 캡처 이미지 저장 기본 경로를 `Downloads`(`app.getPath('downloads')`) 폴더로 일원화.
-* **v0.0.13**:
-  * 무조건 자동 업데이트 방지: `autoDownload = false`, `autoInstallOnAppQuit = false` 설정.
-  * 새 버전 감지 시 "새 버전(vX.X.X)이 있습니다" 알림 노출 후 사용자가 `[업데이트 다운로드]` 버튼을 클릭해야 다운로드 개시.
-* **v0.0.14**:
-  * macOS `Squirrel.Mac`(`ShipIt`) 서명 검증 실패 에러 원천 해결: macOS 인앱 DMG 직접 스트리밍 다운로드(0~100% 진행률 표시) 및 자동 마운트(`shell.openPath`) 파이프라인 구축. 완료 시 `[DMG 열기]` 버튼 제공.
-* **v0.0.15**:
-  * 메인 창 세로 높이를 540px에서 580px로 확대하여 UI 여백 확보 및 불필요한 스크롤바 방지.
-* **v0.0.16**: macOS 다운로드 스트림을 `pipeline`으로 보강(backpressure, 오류 전파, 불완전 파일 제거).
-* **v0.0.18**: Windows 업데이트를 `quitAndInstall(true, true)`로 무음 설치 + 자동 재실행.
-* **v0.0.19**: macOS를 DMG 드래그 방식에서 zip 다운로드 → 앱 번들 자동 교체 → 재실행 방식으로 변경.
-* **v0.0.20**: macOS에서 커서 포함 캡처 시 실제 커서 색상이 유지되도록 `screencapture -C` 사용(기존 흰색 합성 커서 문제 해결).
-* **v0.0.21**: 마우스 커서 포함 토글 설정을 `userData/settings.json`에 저장하여 재시작 후에도 유지.
-* **v0.0.22**: Windows에서 커서가 캡처되지 않던 문제 수정(PowerShell로 실제 커서가 포함된 이미지 사용, 실패 시 원본 사용).
-* **v0.0.23**: Windows 캡처 커서가 접근성 "포인터 크기" 설정보다 작게 찍히던 문제 수정(`CursorBaseSize`로 크기를 맞춰 `DrawIconEx` 호출).
-* **v0.0.24**: Windows 커서 크기 계산에서 DPI 배율 이중 적용 제거(`CursorBaseSize`를 그대로 사용, 배율 125%에서 커 보이던 문제).
-* **v0.0.25**: macOS 메뉴 막대(트레이) 아이콘을 파란 앱 아이콘 대신 흑백 템플릿 이미지(`public/trayTemplate.png`, `@2x`)로 교체해 메뉴 막대와 어울리게 변경.
-* **v0.0.26**: 메인 창에 `[로그인 시 자동 실행]` 토글 추가(`app.setLoginItemSettings`, 실행 시 `--hidden`으로 창 없이 트레이로 시작). 포터블/개발 모드에서는 토글을 숨김.
-* **v0.0.27**: 창 캡처 선택 목록에서 시스템 보조 창(`IME Indicator`, `Status`)을 제외(작업 관리자 등 일반 창은 유지).
-* **v0.0.28**: Windows 창 캡처에서 작업 관리자 등 GPU 렌더링 창이 검게 찍히면 PowerShell `PrintWindow(PW_RENDERFULLCONTENT)`로 재캡처(실패 시 원본 유지).
-* **v0.0.29**: 작업 관리자 검은 화면 보정 강화: 검은 화면 판정을 "밝은 픽셀 비율 1% 미만"으로 변경(흰 점 하나 때문에 보정이 건너뛰어지던 문제), `PrintWindow`가 실패하면 창을 앞으로 가져와 화면 영역을 잘라 찍는 2차 보정 추가.
-* **v0.0.30**: 창 선택 목록에서도 작업 관리자 등 검게 나오는 미리보기를 같은 보정(PrintWindow → 화면 영역 캡처)으로 복구. 선택 창을 띄우기 전에 처리하며 최소화된 창은 복원하지 않음.
-* **v0.0.31**: 리팩토링(동작 변경 없음): `main.ts`에서 PowerShell 스크립트/순수 로직/설정 모듈 분리, vitest 단위 테스트 22개 추가.
-* **v0.0.32**: 용량 축소: `react`/`react-dom`을 devDependencies로 이동(Vite가 번들에 포함), `electronLanguages: [ko, en-US]`, `compression: maximum`. 맥 앱 299MB → 242MB, `app.asar` 11MB → 2.7MB.
-* **v0.0.33**: 안정성·정리 개선: `updateApi.getInfo`에 `canAutoLaunch` 타입 추가, 전체화면 캡처 실패/조기 반환 시 버튼 고정 방지(`try/finally`), 창 직접 닫기 시 IPC 리스너/핸들러 정리(새 창 보호 가드 포함), 편집기 캔버스 바깥 드래그 종료 처리 및 텍스트 입력 중복 커밋·Esc 취소·한글 IME 조합 가드 추가, CI 워크플로우에 `npm run lint`·`npm test` 단계 추가, 미사용 템플릿 에셋(`src/assets/`, `public/icons.svg`)·개발 의존성(`icon-gen`, `sharp`)·구 작업 문서(`TASK.md`, `TASKS.md`) 제거.
+전체 릴리스 히스토리는 [CHANGELOG.md](./CHANGELOG.md) 또는 `git log`를 참고하세요.
 
 ---
 
 ## 🛠️ 5. 유용한 개발 명령어
 
-```powershell
+```bash
 # 개발 서버 실행
 npm run dev
 
-# 단위 테스트
+# 통합 검증 (typecheck + lint + test + build)
+npm run check
+
+# 개별 검증
+npm run typecheck
+npm run lint
 npm test
+npm run build
 
-# 빌드 및 린트 검증
-npm run build ; npm run lint
-
-# Windows 로컬 인스톨러 빌드 테스트
+# Windows / macOS 로컬 패키징 빌드 테스트
 npm run dist:win
-
-# macOS 로컬 패키징 빌드 테스트
 npm run dist:mac
 
 # GitHub Actions 워크플로우 모니터링
-gh run list --limit 3
+gh run list --limit 5
 gh run view <RUN_ID>
 ```
