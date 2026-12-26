@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { resolveEditorShortcut } from './editor-shortcuts.ts'
 import { mapClientPointToCanvas, normalizeRect, pushBoundedHistory, type Point } from './geometry.ts'
 
 type Tool = 'arrow' | 'rect' | 'text' | 'blur'
@@ -86,21 +87,35 @@ function pushCanvasHistory(history: ImageData[], canvas: HTMLCanvasElement) {
 export default function EditorCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const historyRef = useRef<ImageData[]>([])
+  const redoRef = useRef<ImageData[]>([])
   const startPointRef = useRef<Point | null>(null)
   const snapshotRef = useRef<ImageData | null>(null)
   const textCommittedRef = useRef(false)
+  const savingRef = useRef(false)
 
   const [tool, setTool] = useState<Tool>('arrow')
   const toolRef = useRef<Tool>(tool)
   const [filePath, setFilePath] = useState('')
   const [saving, setSaving] = useState(false)
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [textInput, setTextInput] = useState<{ left: number; top: number; imgX: number; imgY: number } | null>(
     null,
   )
+  const textInputRef = useRef(textInput)
+
+  const syncHistoryFlags = () => {
+    setCanUndo(historyRef.current.length > 1)
+    setCanRedo(redoRef.current.length > 0)
+  }
 
   useEffect(() => {
     toolRef.current = tool
   }, [tool])
+
+  useEffect(() => {
+    textInputRef.current = textInput
+  }, [textInput])
 
   useEffect(() => {
     const unsubscribe = window.editorApi?.onInit(({ dataUrl, filePath }) => {
@@ -116,11 +131,71 @@ export default function EditorCanvas() {
         canvas.height = img.naturalHeight
         ctx.drawImage(img, 0, 0)
         historyRef.current = [ctx.getImageData(0, 0, canvas.width, canvas.height)]
+        redoRef.current = []
+        syncHistoryFlags()
       }
       img.src = dataUrl
     })
     return () => unsubscribe?.()
   }, [])
+
+  const getContext = () => canvasRef.current?.getContext('2d') ?? null
+
+  const pushHistory = () => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    pushCanvasHistory(historyRef.current, canvas)
+    redoRef.current = []
+    syncHistoryFlags()
+  }
+
+  const handleUndo = () => {
+    const ctx = getContext()
+    if (!ctx || historyRef.current.length <= 1) return
+    const current = historyRef.current.pop()
+    if (current) redoRef.current.push(current)
+    const previous = historyRef.current[historyRef.current.length - 1]
+    ctx.putImageData(previous, 0, 0)
+    syncHistoryFlags()
+  }
+
+  const handleRedo = () => {
+    const ctx = getContext()
+    if (!ctx || redoRef.current.length === 0) return
+    const next = redoRef.current.pop()
+    if (!next) return
+    pushBoundedHistory(historyRef.current, next, 20)
+    ctx.putImageData(next, 0, 0)
+    syncHistoryFlags()
+  }
+
+  const handleSave = async () => {
+    const canvas = canvasRef.current
+    if (!canvas || savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try {
+      await window.editorApi?.save(canvas.toDataURL('image/png'))
+    } catch (err) {
+      console.error('Failed to save edited image:', err)
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  const handleClose = () => window.editorApi?.close()
+
+  const actionsRef = useRef({
+    pushHistory,
+    handleUndo,
+    handleRedo,
+    handleSave,
+    handleClose,
+  })
+  useEffect(() => {
+    actionsRef.current = { pushHistory, handleUndo, handleRedo, handleSave, handleClose }
+  })
 
   useEffect(() => {
     const handleWindowMouseMove = (event: MouseEvent) => {
@@ -164,32 +239,28 @@ export default function EditorCanvas() {
 
       startPointRef.current = null
       snapshotRef.current = null
-      pushCanvasHistory(historyRef.current, canvas)
+      actionsRef.current.pushHistory()
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const action = resolveEditorShortcut(event, textInputRef.current !== null)
+      if (!action) return
+      event.preventDefault()
+      if (action === 'undo') actionsRef.current.handleUndo()
+      else if (action === 'redo') actionsRef.current.handleRedo()
+      else if (action === 'save') void actionsRef.current.handleSave()
+      else if (action === 'close') actionsRef.current.handleClose()
     }
 
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
+    window.addEventListener('keydown', handleKeyDown)
     return () => {
       window.removeEventListener('mousemove', handleWindowMouseMove)
       window.removeEventListener('mouseup', handleWindowMouseUp)
+      window.removeEventListener('keydown', handleKeyDown)
     }
   }, [])
-
-  const getContext = () => canvasRef.current?.getContext('2d') ?? null
-
-  const pushHistory = () => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    pushCanvasHistory(historyRef.current, canvas)
-  }
-
-  const handleUndo = () => {
-    const ctx = getContext()
-    if (!ctx || historyRef.current.length <= 1) return
-    historyRef.current.pop()
-    const previous = historyRef.current[historyRef.current.length - 1]
-    ctx.putImageData(previous, 0, 0)
-  }
 
   const handleMouseDown = (event: React.MouseEvent) => {
     const canvas = canvasRef.current
@@ -227,16 +298,6 @@ export default function EditorCanvas() {
     setTextInput(null)
   }
 
-  const handleSave = async () => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    setSaving(true)
-    await window.editorApi?.save(canvas.toDataURL('image/png'))
-    setSaving(false)
-  }
-
-  const handleClose = () => window.editorApi?.close()
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'system-ui, sans-serif' }}>
       <div style={{ display: 'flex', gap: 6, padding: '8px 10px', borderBottom: '1px solid #e5e7eb', alignItems: 'center' }}>
@@ -264,18 +325,52 @@ export default function EditorCanvas() {
           </button>
         ))}
         <div style={{ width: 1, alignSelf: 'stretch', background: '#e5e7eb', margin: '0 4px' }} />
-        <button onClick={handleUndo} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontSize: 13 }}>
+        <button
+          onClick={handleUndo}
+          disabled={!canUndo}
+          title="실행 취소 (Ctrl/Cmd+Z)"
+          style={{
+            padding: '6px 12px',
+            borderRadius: 6,
+            border: '1px solid #d1d5db',
+            background: 'white',
+            cursor: canUndo ? 'pointer' : 'default',
+            opacity: canUndo ? 1 : 0.5,
+            fontSize: 13,
+          }}
+        >
           실행 취소
+        </button>
+        <button
+          onClick={handleRedo}
+          disabled={!canRedo}
+          title="다시 실행 (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+          style={{
+            padding: '6px 12px',
+            borderRadius: 6,
+            border: '1px solid #d1d5db',
+            background: 'white',
+            cursor: canRedo ? 'pointer' : 'default',
+            opacity: canRedo ? 1 : 0.5,
+            fontSize: 13,
+          }}
+        >
+          다시 실행
         </button>
         <div style={{ flex: 1 }} />
         <button
           onClick={handleSave}
           disabled={saving}
+          title="저장 (Ctrl/Cmd+S)"
           style={{ padding: '6px 14px', borderRadius: 6, border: 'none', background: '#2563eb', color: 'white', cursor: 'pointer', fontSize: 13 }}
         >
           {saving ? '저장 중...' : '저장'}
         </button>
-        <button onClick={handleClose} style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontSize: 13 }}>
+        <button
+          onClick={handleClose}
+          title="닫기 (Esc)"
+          style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontSize: 13 }}
+        >
           닫기
         </button>
       </div>

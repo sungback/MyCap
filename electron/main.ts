@@ -150,8 +150,12 @@ function createTray() {
   tray.on('click', () => mainWindow?.show())
 }
 
-ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER, () => capture.captureFullScreen())
-ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER_REGION, () => capture.startRegionCapture())
+ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER, () =>
+  capture.captureFullScreen({ hideMainWindow: true }),
+)
+ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER_REGION, () =>
+  capture.startRegionCapture({ hideMainWindow: true }),
+)
 ipcMain.handle(IPC_CHANNELS.CAPTURE_TRIGGER_WINDOW, () => capture.startWindowCapture())
 ipcMain.handle(IPC_CHANNELS.CAPTURE_GET_INCLUDE_CURSOR, () => capture.getIncludeCursor())
 ipcMain.handle(IPC_CHANNELS.CAPTURE_SET_INCLUDE_CURSOR, (_event, value: boolean) =>

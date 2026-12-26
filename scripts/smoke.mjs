@@ -25,7 +25,10 @@ try {
   })
 
   await page.waitForLoadState('domcontentloaded')
-  await page.locator('.version-info').waitFor({ state: 'attached', timeout: 10_000 })
+  await page
+    .locator('.version-info')
+    .filter({ hasText: `v${pkg.version}` })
+    .waitFor({ state: 'attached', timeout: 10_000 })
 
   const title = await page.title()
   assert.equal(title, '화면 캡쳐', `Unexpected window title: ${title}`)
@@ -84,6 +87,20 @@ try {
   assert.ok(
     afterBannerLayout.scrollHeight <= afterBannerLayout.clientHeight,
     `Vertical overflow detected (with update banner): scrollHeight=${afterBannerLayout.scrollHeight} > clientHeight=${afterBannerLayout.clientHeight}`,
+  )
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const darkCheck = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    clientWidth: document.documentElement.clientWidth,
+    clientHeight: document.documentElement.clientHeight,
+    scrollWidth: document.documentElement.scrollWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+  }))
+  assert.equal(darkCheck.bg, 'rgb(22, 23, 29)', `Expected dark mode body background, got ${darkCheck.bg}`)
+  assert.ok(
+    darkCheck.scrollHeight <= darkCheck.clientHeight && darkCheck.scrollWidth <= darkCheck.clientWidth,
+    `Overflow detected in dark mode: ${JSON.stringify(darkCheck)}`,
   )
 
   assert.deepEqual(pageErrors, [], `Unexpected pageerror(s): ${pageErrors.join('; ')}`)

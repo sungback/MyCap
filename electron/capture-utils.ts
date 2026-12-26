@@ -47,6 +47,14 @@ export function toPhysicalRect(rect: SelectionRect, scaleFactor: number): Select
   }
 }
 
+/**
+ * macOS screencapture 명령 인자를 만든다.
+ * -R x,y,w,h를 하나의 인자로 붙여 보조 모니터의 음수 좌표가 옵션으로 오인되지 않도록 한다.
+ */
+export function buildMacScreencaptureArgs(bounds: SelectionRect, outPath: string): string[] {
+  return ['-C', '-x', `-R${bounds.x},${bounds.y},${bounds.width},${bounds.height}`, outPath]
+}
+
 const BYTES_PER_PIXEL = 4 // BGRA
 const SAMPLE_EVERY_N_PIXELS = 97
 const BLACK_MAX_CHANNEL = 3

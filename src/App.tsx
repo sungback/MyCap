@@ -141,22 +141,26 @@ function App() {
       <footer className="update-footer">
         <div className="version-row">
           <span className="version-info">
-            v{versionInfo?.version || '0.0.3'}
-            <span
-              className={`version-pill ${
-                versionInfo?.platform === 'darwin'
-                  ? 'macos'
-                  : versionInfo?.isPortable
-                    ? 'portable'
-                    : 'setup'
-              }`}
-            >
-              {versionInfo?.platform === 'darwin'
-                ? 'macOS'
-                : versionInfo?.isPortable
-                  ? '무설치'
-                  : '설치형'}
-            </span>
+            {versionInfo && (
+              <>
+                v{versionInfo.version}
+                <span
+                  className={`version-pill ${
+                    versionInfo.platform === 'darwin'
+                      ? 'macos'
+                      : versionInfo.isPortable
+                        ? 'portable'
+                        : 'setup'
+                  }`}
+                >
+                  {versionInfo.platform === 'darwin'
+                    ? 'macOS'
+                    : versionInfo.isPortable
+                      ? '무설치'
+                      : '설치형'}
+                </span>
+              </>
+            )}
           </span>
           <button
             type="button"

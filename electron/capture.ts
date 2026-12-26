@@ -26,6 +26,7 @@ import {
   type SelectionRect,
 } from '../shared/ipc.ts'
 import {
+  buildMacScreencaptureArgs,
   getCursorCapturePlan,
   isBitmapMostlyBlack,
   isSelectableWindow,
@@ -51,9 +52,13 @@ export interface CaptureDeps {
   onCursorChanged: (includeCursor: boolean) => void
 }
 
+export type CaptureOptions = {
+  hideMainWindow?: boolean
+}
+
 export interface CaptureController {
-  captureFullScreen: () => Promise<void>
-  startRegionCapture: () => Promise<void>
+  captureFullScreen: (options?: CaptureOptions) => Promise<void>
+  startRegionCapture: (options?: CaptureOptions) => Promise<void>
   startWindowCapture: () => Promise<void>
   getIncludeCursor: () => boolean
   setIncludeCursor: (value: boolean) => boolean
@@ -71,10 +76,10 @@ async function writeImageToClipboard(pngBuffer: Buffer) {
   ])
 }
 
-async function getPrimaryDisplayScreenshot() {
-  const primaryDisplay = screen.getPrimaryDisplay()
-  const { width, height } = primaryDisplay.size
-  const scaleFactor = primaryDisplay.scaleFactor
+async function getTargetDisplayScreenshot(cursorPoint: Electron.Point) {
+  const targetDisplay = screen.getDisplayNearestPoint(cursorPoint)
+  const { width, height } = targetDisplay.size
+  const scaleFactor = targetDisplay.scaleFactor
 
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
@@ -84,10 +89,10 @@ async function getPrimaryDisplayScreenshot() {
     },
   })
 
-  const primarySource =
-    sources.find((s) => s.display_id === String(primaryDisplay.id)) ?? sources[0]
+  const targetSource =
+    sources.find((s) => s.display_id === String(targetDisplay.id)) ?? sources[0]
 
-  return { primaryDisplay, image: primarySource?.thumbnail ?? null }
+  return { targetDisplay, image: targetSource?.thumbnail ?? null }
 }
 
 function drawCursorOnNativeImage(
@@ -154,7 +159,7 @@ async function overlayCursorIfVisible(
   } else if (plan.realCapture === 'screencapture') {
     // macOS: 실제 커서(색/크기 포함)를 그려 주는 screencapture -C 결과를 쓴다. 실패하면 합성 커서로 대체한다.
     const real = await captureWithRealCursor(image, (out) =>
-      execFileAsync('/usr/sbin/screencapture', ['-C', '-x', out]),
+      execFileAsync('/usr/sbin/screencapture', buildMacScreencaptureArgs(display.bounds, out)),
     )
     if (real) return real
   }
@@ -307,16 +312,34 @@ export function createCaptureController(deps: CaptureDeps): CaptureController {
     return filePath
   }
 
-  async function captureFullScreen() {
+  async function hideMainWindowForCapture(shouldHide?: boolean): Promise<boolean> {
+    if (!shouldHide) return false
+    const win = deps.getMainWindow()
+    if (!win || win.isDestroyed() || !win.isVisible()) return false
+    win.hide()
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    return true
+  }
+
+  function restoreMainWindow() {
+    const win = deps.getMainWindow()
+    if (!win || win.isDestroyed()) return
+    win.show()
+    win.focus()
+  }
+
+  async function captureFullScreen(options?: CaptureOptions) {
+    const hidMain = await hideMainWindowForCapture(options?.hideMainWindow)
     const cursorPoint = screen.getCursorScreenPoint()
-    const { primaryDisplay, image } = await getPrimaryDisplayScreenshot()
+    const { targetDisplay, image } = await getTargetDisplayScreenshot(cursorPoint)
     if (!image) {
+      if (hidMain) restoreMainWindow()
       new Notification({ title: '캡처 실패', body: '캡처할 화면을 찾지 못했습니다.' }).show()
       return
     }
     let finalImage = image
     if (includeCursor) {
-      finalImage = await overlayCursorIfVisible(image, primaryDisplay, cursorPoint)
+      finalImage = await overlayCursorIfVisible(image, targetDisplay, cursorPoint)
     }
     await finishCapture(finalImage)
   }
@@ -328,22 +351,32 @@ export function createCaptureController(deps: CaptureDeps): CaptureController {
     ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_CANCEL)
   }
 
-  async function startRegionCapture() {
+  async function startRegionCapture(options?: CaptureOptions) {
     if (overlayWindow) return
 
+    const hidMain = await hideMainWindowForCapture(options?.hideMainWindow)
     const cursorPoint = screen.getCursorScreenPoint()
-    const { primaryDisplay, image } = await getPrimaryDisplayScreenshot()
+    const { targetDisplay, image } = await getTargetDisplayScreenshot(cursorPoint)
     if (!image) {
+      if (hidMain) restoreMainWindow()
       new Notification({ title: '캡처 실패', body: '캡처할 화면을 찾지 못했습니다.' }).show()
       return
     }
 
     let baseImage = image
     if (includeCursor) {
-      baseImage = await overlayCursorIfVisible(image, primaryDisplay, cursorPoint)
+      baseImage = await overlayCursorIfVisible(image, targetDisplay, cursorPoint)
     }
 
-    const { bounds, scaleFactor } = primaryDisplay
+    const { bounds, scaleFactor } = targetDisplay
+    let completed = false
+    let restored = false
+    const restoreIfNeeded = () => {
+      if (hidMain && !completed && !restored) {
+        restored = true
+        restoreMainWindow()
+      }
+    }
 
     overlayWindow = new BrowserWindow({
       x: bounds.x,
@@ -382,14 +415,21 @@ export function createCaptureController(deps: CaptureDeps): CaptureController {
     deps.loadPage(overlayWindow, 'overlay.html')
 
     ipcMain.once(IPC_CHANNELS.OVERLAY_COMPLETE, async (_event, rect: SelectionRect) => {
+      if (rect.width >= 4 && rect.height >= 4) completed = true
       closeOverlay()
-      if (rect.width < 4 || rect.height < 4) return
+      if (!completed) {
+        restoreIfNeeded()
+        return
+      }
 
       const cropped = baseImage.crop(toPhysicalRect(rect, scaleFactor))
       await finishCapture(cropped)
     })
 
-    ipcMain.once(IPC_CHANNELS.OVERLAY_CANCEL, () => closeOverlay())
+    ipcMain.once(IPC_CHANNELS.OVERLAY_CANCEL, () => {
+      closeOverlay()
+      restoreIfNeeded()
+    })
 
     const win = overlayWindow
     win.on('closed', () => {
@@ -398,6 +438,7 @@ export function createCaptureController(deps: CaptureDeps): CaptureController {
         ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_COMPLETE)
         ipcMain.removeAllListeners(IPC_CHANNELS.OVERLAY_CANCEL)
       }
+      restoreIfNeeded()
     })
   }
 

@@ -2,6 +2,12 @@
 
 이 문서는 **MyCap (ScreenCaptureApp)**의 릴리스 히스토리를 최신순으로 기록합니다.
 
+* **v0.0.37**: 품질/UX 개선(묶음 A):
+  * `src/index.css` Vite 템플릿 잔재 제거 및 라이트/다크 모드 CSS 변수 시스템 구축 (`src/App.css`, `scripts/smoke.mjs` 다크 모드 오버플로우 검증 포함).
+  * 멀티 모니터 지원: 커서 위치 기준 대상 디스플레이 캡처(`screen.getDisplayNearestPoint`), macOS `screencapture -R` 단일 인자 빌더(`buildMacScreencaptureArgs`), Windows 커서 캡처 PowerShell `MonitorFromPoint`/`GetMonitorInfo` 지원.
+  * 메인 창 버튼으로 전체화면/영역 캡처 시 메인 창 자동 숨김 및 취소/실패 시 자동 복원.
+  * 편집기(`EditorCanvas`) 다시 실행(`Redo`), 키보드 단축키(`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`/`Ctrl+Y`, `Ctrl/Cmd+S`, `Esc`, `src/editor-shortcuts.ts` 및 단위 테스트), 저장 실패 버튼 고정 방지(`try/finally` + 중복 저장 가드).
+  * `index.html` `lang="ko"` 통일, `src/App.tsx` 구버전 fallback(`'0.0.3'`) 제거.
 * **v0.0.36**: 하네스 엔지니어링 3단계 개선:
   * `electron/main.ts`(939줄)를 `electron/updater.ts`(업데이트 상태 머신·macOS 교체 스크립트), `electron/capture.ts`(캡처 파이프라인·3개 보조 윈도우), 얇은 `electron/main.ts`(진입점·트레이·단축키)로 책임 분리.
   * 4개 `BrowserWindow` 모두 `contextIsolation: true`, `nodeIntegration: false` 명시 및 `electron/invariants.test.ts`를 `electron/*.ts` 전체 스캔으로 확장.

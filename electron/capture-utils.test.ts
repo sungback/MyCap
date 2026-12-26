@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildMacScreencaptureArgs,
   getCursorCapturePlan,
   isBitmapMostlyBlack,
   isSelectableWindow,
@@ -132,5 +133,25 @@ describe('toPhysicalRect', () => {
       width: 150,
       height: 76,
     })
+  })
+})
+
+describe('buildMacScreencaptureArgs', () => {
+  it('주 모니터 영역을 -R 단일 인자로 구성한다', () => {
+    expect(buildMacScreencaptureArgs({ x: 0, y: 0, width: 1920, height: 1080 }, '/tmp/out.png')).toEqual([
+      '-C',
+      '-x',
+      '-R0,0,1920,1080',
+      '/tmp/out.png',
+    ])
+  })
+
+  it('음수 좌표의 보조 모니터도 하나의 -R 인자로 전달한다', () => {
+    expect(buildMacScreencaptureArgs({ x: -1920, y: 100, width: 1920, height: 1080 }, '/tmp/out.png')).toEqual([
+      '-C',
+      '-x',
+      '-R-1920,100,1920,1080',
+      '/tmp/out.png',
+    ])
   })
 })
